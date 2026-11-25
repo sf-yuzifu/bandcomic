@@ -113,8 +113,27 @@
               </div>
             </div>
           </div>
+          <div class="source-item" if="{{ optionalSourceList.length > 0 }}">
+            <div class="source-sep"></div>
+            <text static class="source-name">{{ $t("oobe.source.optionalTitle") }}</text>
+            <text static class="card-desc">{{ $t("oobe.source.optionalDesc") }}</text>
+          </div>
+          <div class="source-item" for="{{ opt in optionalSourceList }}">
+            <div class="source-sep"></div>
+            <text class="source-name">{{ opt.name }}</text>
+            <text class="source-status {{ opt.added ? 'ok' : 'muted' }}">
+              {{ opt.added ? $t("oobe.source.added") : $t("oobe.source.optionalTag") }}
+            </text>
+            <div class="source-actions" if="{{ !opt.added }}">
+              <div class="row-action" @click="addOptionalSource(opt.key)">
+                <text class="row-action-text">
+                  {{ opt.adding ? $t("oobe.source.adding") : $t("oobe.source.add") }}
+                </text>
+              </div>
+            </div>
+          </div>
           <div class="source-actions">
-            <div class="row-action" if="{{ !sourceTesting }}" @click="retestSources">
+            <div class="row-action" if="{{ sourceList.length > 0 && !sourceTesting }}" @click="retestSources">
               <text static class="row-action-text">{{ $t("oobe.source.retest") }}</text>
             </div>
             <div class="row-action" if="{{ sourceTesting }}" @click="noop">
@@ -154,7 +173,15 @@ import prompt from "@system.prompt";
 
 // 共享模块统一挂 global（见 app.ux），页面不再 import 防 bundle 重复打包
 const { writeSettings, updateJsonFile, SOURCES_URI } = global.$storage;
-const { ensureUsingSourceValid, checkSourceHealth } = global.$api;
+const {
+  ensureUsingSourceValid,
+  checkSourceHealth,
+  fetchLatestSourceConfig,
+  applyUpdatedSourceConfig,
+  replaceIfDuplicate,
+  mergeSourcesToGlobal,
+  formatApiError,
+} = global.$api;
 const { createConfirmGuard } = global;
 
 const { getTime } = global;
@@ -275,6 +302,7 @@ export default {
     smoothSummary: "",
     smoothTip: "",
     sourceList: [],
+    optionalSourceList: [],
     sourceTesting: false,
     testKeys: [],
     sourceBadgeClass: "muted",
@@ -316,6 +344,7 @@ export default {
     this.refreshDisplay();
     // 从编辑源页返回或同步首个源后，刷新检测列表。
     const keys = Object.keys(global.API_SETTING).filter((key) => key !== "using");
+    this.buildOptionalSourceList();
     if (keys.join("\n") !== this.sourceList.map((item) => item.key).join("\n")) {
       this.startSourceTest();
     }
@@ -474,6 +503,96 @@ export default {
       };
     });
     this.updateSourceBadge();
+    this.buildOptionalSourceList();
+  },
+
+  buildOptionalSourceList() {
+    const optional = global.OPTIONAL_SOURCES || {};
+    const prevAdding = {};
+    for (let i = 0; i < this.optionalSourceList.length; i++) {
+      if (this.optionalSourceList[i].adding) {
+        prevAdding[this.optionalSourceList[i].key] = true;
+      }
+    }
+    this.optionalSourceList = Object.keys(optional).map((key) => {
+      const cfg = optional[key] || {};
+      const added = !!(global.API_SETTING && global.API_SETTING[key]);
+      return {
+        key: key,
+        name: cfg.name || key,
+        added: added,
+        adding: !added && !!prevAdding[key],
+      };
+    });
+  },
+
+  setOptionalAdding(key, adding) {
+    const index = this.optionalSourceList.findIndex((item) => item.key === key);
+    if (index === -1) return;
+    const item = this.optionalSourceList[index];
+    this.optionalSourceList.splice(index, 1, {
+      key: item.key,
+      name: item.name,
+      added: !!(global.API_SETTING && global.API_SETTING[key]),
+      adding: !!adding,
+    });
+  },
+
+  addOptionalSource(key) {
+    const optional = (global.OPTIONAL_SOURCES && global.OPTIONAL_SOURCES[key]) || null;
+    if (!key || !optional) return;
+    const entry = this.optionalSourceList.find((item) => item.key === key);
+    if (!entry || entry.added || entry.adding) return;
+    this.setOptionalAdding(key, true);
+    fetchLatestSourceConfig(key, optional).then((result) => {
+      if (!result || !result.ok || !result.config) {
+        if (this.destroyed) return;
+        this.setOptionalAdding(key, false);
+        if (
+          this.canEnableBridge() &&
+          result &&
+          (result.status === "ssl" || result.status === "timeout" || result.status === "connection")
+        ) {
+          this.bridgeVisible = true;
+        }
+        const msg =
+          result && result.status === "invalid"
+            ? this.$t("oobe.source.invalid")
+            : formatApiError(result && result.data, result && result.code, {
+                sourceKey: key,
+                t: (k, p) => this.$t(k, p),
+              }).formatted;
+        prompt.showToast({ message: msg, duration: 3000 });
+        return;
+      }
+      const nextConfig = result.config;
+      updateJsonFile(SOURCES_URI, [], (existing) => {
+        const list = Array.isArray(existing) ? existing : [];
+        return replaceIfDuplicate(list, { [key]: nextConfig });
+      }).then(
+        () => {
+          mergeSourcesToGlobal([{ [key]: nextConfig }]);
+          if (this.destroyed) return;
+          prompt.showToast({ message: this.$t("oobe.source.added"), duration: 2000 });
+          this.setOptionalAdding(key, false);
+          this.buildSourceList();
+          this.applySourceResult(key, {
+            status: "ok",
+            key: key,
+            name: nextConfig.name || key,
+            apiUrl: nextConfig.apiUrl,
+          });
+        },
+        ({ data: errData }) => {
+          if (this.destroyed) return;
+          this.setOptionalAdding(key, false);
+          prompt.showToast({
+            message: this.$t("edit.unknownWriteError") + (errData || ""),
+            duration: 2000,
+          });
+        }
+      );
+    });
   },
 
   // 按 key 定位（P1-21②）：检测中移除源会收缩/重建列表，旧 index 不再可信；
@@ -485,7 +604,7 @@ export default {
     const meta = sourceStatusMeta(result.status, result.code, this.$t.bind(this), this.canEnableBridge());
     this.sourceList.splice(index, 1, {
       key: item.key,
-      name: item.name,
+      name: result.name || item.name,
       apiUrl: result.apiUrl || item.apiUrl,
       buildin: item.buildin,
       status: result.status,
@@ -555,8 +674,13 @@ export default {
       return;
     }
     const key = this.testKeys[index];
+    const current = global.API_SETTING && global.API_SETTING[key];
+    const originalApiUrl = current ? String(current.apiUrl || "").replace(/\/+$/, "") : "";
     this.applySourceResult(key, { status: "testing" });
     probeSource(key).then((result) => {
+      if (result && result.status === "ok" && result.config && typeof applyUpdatedSourceConfig === "function") {
+        applyUpdatedSourceConfig(key, originalApiUrl, result.config);
+      }
       this.handleSourceTestResult(key, result, index + 1, seq);
     });
   },
@@ -655,6 +779,8 @@ export default {
     this.sourceStop = true;
     if (this.mode === "firstRun") {
       global.APP_SETTING.oobeDone = true;
+      // 新用户已完成首次引导，无论是否选择添加可选源，后续冷启动都不触发老用户一次性迁移
+      global.APP_SETTING.builtinMigrated = true;
       global.display = true;
       // 落盘失败不再静默（P0-13）：磁盘满等场景 oobeDone 不落盘、下次冷启动重见
       // OOBE 形成循环，必须让用户知情（toast 为系统级，路由切换后仍会显示）

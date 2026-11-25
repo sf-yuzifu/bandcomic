@@ -108,7 +108,7 @@ const {
   setRecoveryNotifier,
   FILE_ERROR,
 } = global.$storage;
-const { apiFetch, buildDetailUrl, mergeSourcesToGlobal, getCurrentSourceName, isComicDetailResponse, isComicId, captureSource, saveSourceContext, formatApiError } = global.$api;
+const { apiFetch, buildDetailUrl, mergeSourcesToGlobal, getCurrentSourceName, isComicDetailResponse, isComicId, captureSource, saveSourceContext, formatApiError, syncAllSourcesConfig, migrateLegacyBuiltinSources } = global.$api;
 
 const { getTime, createConfirmGuard } = global;
 
@@ -156,6 +156,7 @@ export default {
   },
 
   onDestroy() {
+    this.destroyed = true;
     if (this._unregisterRecoveryNotifier) {
       this._unregisterRecoveryNotifier();
       this._unregisterRecoveryNotifier = null;
@@ -163,6 +164,7 @@ export default {
   },
 
   onInit() {
+    this.destroyed = false;
     // 损坏 JSON 自愈通知器重新注入（P0-15）：刷新页面绑定，dataBridge 同步等
     // 中后段损坏也能即时提示（boot.ux 启动期已注册过一次）
     this._unregisterRecoveryNotifier = setRecoveryNotifier((name) => {
@@ -188,9 +190,34 @@ export default {
     if (typeof dataStatus.settings !== "boolean") dataStatus.settings = false;
     if (typeof dataStatus.cookie !== "boolean") dataStatus.cookie = false;
 
-    const syncSourceView = () => {
+    const refreshSourceView = () => {
+      if (this.destroyed) return;
       this.API_SETTING = global.API_SETTING;
       this.currentSourceName = getCurrentSourceName() || this.$t("oobe.source.empty");
+    };
+    const maybeRunStartupSourceTasks = () => {
+      if (!dataStatus.sources || !dataStatus.settings || global.startupSourceSyncDone) return;
+      global.startupSourceSyncDone = true;
+      const hasSources = Object.keys(global.API_SETTING || {}).some((k) => k !== "using");
+      const shouldMigrate =
+        !hasSources &&
+        !!global.bootstrapSourcesMissing &&
+        global.APP_SETTING &&
+        !!(global.APP_SETTING.oobeDone || global.bootstrapSettingsExisted) &&
+        !global.APP_SETTING.builtinMigrated &&
+        Object.keys(global.OPTIONAL_SOURCES || {}).length > 0 &&
+        typeof migrateLegacyBuiltinSources === "function";
+      if (shouldMigrate) {
+        migrateLegacyBuiltinSources({ onMigrated: refreshSourceView });
+        return;
+      }
+      if (typeof syncAllSourcesConfig === "function") {
+        syncAllSourcesConfig({ onUpdated: refreshSourceView });
+      }
+    };
+    const syncSourceView = () => {
+      refreshSourceView();
+      maybeRunStartupSourceTasks();
     };
     if (dataStatus.sources) {
       syncSourceView();
@@ -198,27 +225,39 @@ export default {
       readSources()
         .then((datas) => {
           mergeSourcesToGlobal(Array.isArray(datas) ? datas : []);
+          global.bootstrapSourcesMissing = false;
           dataStatus.sources = true;
         })
         .catch((error) => {
-          if (isMissingStorageFile(error)) dataStatus.sources = true;
+          if (isMissingStorageFile(error)) {
+            global.bootstrapSourcesMissing = true;
+            dataStatus.sources = true;
+          }
         })
         .then(syncSourceView);
     }
 
     if (dataStatus.settings) {
       global.applyDeviceRecommendedSettings();
+      maybeRunStartupSourceTasks();
     } else {
       readSettings()
         .then((datas) => {
           global.APP_SETTING = Object.assign(global.APP_SETTING, datas || {});
+          if (datas && typeof datas === "object" && Object.keys(datas).length > 0) {
+            global.bootstrapSettingsExisted = true;
+          }
           dataStatus.settings = true;
         })
         .catch((error) => {
-          if (isMissingStorageFile(error)) dataStatus.settings = true;
+          if (isMissingStorageFile(error)) {
+            global.bootstrapSettingsExisted = false;
+            dataStatus.settings = true;
+          }
         })
         .then(() => {
           global.applyDeviceRecommendedSettings();
+          maybeRunStartupSourceTasks();
         });
     }
 

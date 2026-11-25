@@ -3,18 +3,18 @@
 import { FILE_ERROR, readSettings, readSources, readCookie, writeSettings } from "./storage";
 import { mergeSourcesToGlobal, ensureUsingSourceValid } from "./api";
 
-function applyStartupValue(key, value, fallback, apply, ready, failed) {
+function applyStartupValue(key, value, fallback, apply, ready, failed, missing) {
   const data = value == null ? fallback : value;
   try {
     apply(data);
     global.bootstrapDataStatus[key] = ready;
-    return { data: data, ready: ready, failed: failed };
+    return { data: data, ready: ready, failed: failed, missing: !!missing };
   } catch (error) {
     try {
       apply(fallback);
     } catch (fallbackError) {}
     global.bootstrapDataStatus[key] = false;
-    return { data: fallback, ready: false, failed: true };
+    return { data: fallback, ready: false, failed: true, missing: false };
   }
 }
 
@@ -27,10 +27,10 @@ function readStartupFile(key, read, fallback, apply) {
   }
 
   return Promise.resolve(request).then(
-    (value) => applyStartupValue(key, value, fallback, apply, true, false),
+    (value) => applyStartupValue(key, value, fallback, apply, true, false, false),
     (error) => {
-      const missing = error && error.code === FILE_ERROR.NOT_FOUND;
-      return applyStartupValue(key, fallback, fallback, apply, !!missing, !missing);
+      const missing = !!(error && error.code === FILE_ERROR.NOT_FOUND);
+      return applyStartupValue(key, fallback, fallback, apply, missing, !missing, missing);
     }
   );
 }
@@ -43,6 +43,8 @@ export function bootstrapAppData() {
     sources: false,
     cookie: false,
   };
+  global.bootstrapSourcesMissing = false;
+  global.bootstrapSettingsExisted = false;
 
   return Promise.all([
     readStartupFile("settings", readSettings, {}, (settings) => {
@@ -60,11 +62,13 @@ export function bootstrapAppData() {
     }),
   ]).then(function (parts) {
     const settings = parts[0].data || {};
+    global.bootstrapSourcesMissing = !!parts[1].missing;
     const hadExisting = !!(
       settings &&
       typeof settings === "object" &&
       Object.keys(settings).length > 0
     );
+    global.bootstrapSettingsExisted = !parts[0].missing && parts[0].ready && hadExisting;
     // 路由判定先于合并操作算好（P0-12）：合并失败降级时与正常路径同一规则——
     // 有数据（oobeDone || hadExisting）进首页，真什么都没设置才进 OOBE；
     // 无法读取设置时不能确认这是首启，按有数据降级进首页。

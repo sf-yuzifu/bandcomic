@@ -287,7 +287,13 @@
       "failConnect": "Connect fail",
       "failDomain": "DNS fail",
       "failHttp": "HTTP error",
-      "failConfig": "Bad config"
+      "failConfig": "Bad config",
+      "optionalTitle": "Optional sources",
+      "optionalDesc": "Add if needed; removable like any custom source",
+      "optionalTag": "Not added",
+      "add": "Add source",
+      "adding": "Fetching config...",
+      "added": "Added"
     },
     "help": {
       "title": "Help",

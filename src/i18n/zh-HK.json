@@ -287,7 +287,13 @@
       "failConnect": "連接失敗",
       "failDomain": "網域失敗",
       "failHttp": "HTTP錯誤",
-      "failConfig": "配置無效"
+      "failConfig": "配置無效",
+      "optionalTitle": "可選漫畫源",
+      "optionalDesc": "按需新增，與手動新增的源一樣可隨時移除",
+      "optionalTag": "未新增",
+      "add": "新增此源",
+      "adding": "獲取配置中...",
+      "added": "已新增"
     },
     "help": {
       "title": "說明",

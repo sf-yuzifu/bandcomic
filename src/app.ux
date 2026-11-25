@@ -48,12 +48,12 @@ const appInfo = app.getInfo();
 let deviceInfo = {};
 const screenSize = { width: 0, height: 0 };
 
-global.DEFAULT_API_SETTING = JSON.parse(JSON.stringify(buildConfig.sources));
-global.API_SETTING = {
-  ...JSON.parse(JSON.stringify(buildConfig.sources)),
-  using: buildConfig.defaultSource,
-};
-global.buildin = Object.keys(buildConfig.sources);
+// 内置源不再强制设为系统默认，仅作为 OOBE 可选项按需添加；添加后写入 sources.json，与第三方源同权可删
+global.OPTIONAL_SOURCES = JSON.parse(JSON.stringify(buildConfig.sources || {}));
+global.DEFAULT_API_SETTING = {};
+global.API_SETTING = { using: "" };
+global.buildin = [];
+global.startupSourceSyncDone = false;
 // 捐赠仅进程内展示一次（页面回收重建 index 时不再弹出）
 global.display = false;
 global.donateShown = false;

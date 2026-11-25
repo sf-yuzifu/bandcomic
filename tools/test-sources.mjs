@@ -34,7 +34,7 @@ function harness(){
     fetch:{fetch(options){calls.push(options);return {cancel(){}}},isDirectAvailable:()=>Promise.resolve(false)}});
   const code=fs.readFileSync(new URL("../src/components/api.js",import.meta.url),"utf8")
     .replace(/^import .*;\r?\n/gm,"").replace(/^export \{[^\n]*\n/gm,"").replace(/^export /gm,"");
-  vm.runInContext(code+"\nglobalThis.api={captureSource,saveSourceContext,getSourceContext,apiFetch,checkSourceHealth,buildDetailUrl,formatApiError,ensureUsingSourceValid,mergeSourcesToGlobal,getCurrentSourceName,getCurrentSource};",context);
+  vm.runInContext(code+"\nglobalThis.api={captureSource,saveSourceContext,getSourceContext,apiFetch,checkSourceHealth,fetchLatestSourceConfig,applyUpdatedSourceConfig,syncAllSourcesConfig,migrateLegacyBuiltinSources,isSafeConfigUpdate,sourceConfigChanged,replaceIfDuplicate,buildDetailUrl,formatApiError,ensureUsingSourceValid,mergeSourcesToGlobal,getCurrentSourceName,getCurrentSource};",context);
   return {global,calls,api:context.api};
 }
 
@@ -207,4 +207,243 @@ test("sources: formatApiError extracts rich diagnostic info across all statuses,
   assert.equal(eWrappedSsl.statusCode,null);
   assert.equal(eWrappedSsl.type,"ssl");
   assert.match(eWrappedSsl.formatted,/SSL握手失败/);
+});
+
+test("sources: startup sync refreshes full latest config without old URL, skips unchanged, and respects safety/delete guards",async()=>{
+  const h=harness();
+  let disk=[
+    {A:sourceFixture({name:"MangaDex",apiUrl:"https://old.example.moe",detailPath:"/album/<id>"})},
+    {B:sourceFixture({name:"Stable",apiUrl:"https://b.test"})},
+    {C:sourceFixture({name:"ToDelete",apiUrl:"https://c.test"})},
+    {D:sourceFixture({name:"Unsafe",apiUrl:"https://d.test"})},
+  ];
+  h.global.API_SETTING={
+    using:"A",
+    A:{...disk[0].A},
+    B:{...disk[1].B},
+    C:{...disk[2].C},
+    D:{...disk[3].D},
+  };
+  let writes=0;
+  const updateJsonFile=(uri,fallback,updater)=>{
+    writes++;
+    disk=updater(disk);
+    return Promise.resolve(disk);
+  };
+  const updatedKeys=[];
+  const syncPromise=h.api.syncAllSourcesConfig({
+    updateJsonFile,
+    sourcesUri:"internal://files/sources.json",
+    onUpdated:(key)=>updatedKeys.push(key),
+  });
+
+  // 1. A 返回重定向后的最新全量配置（apiUrl + detailPath + name + idType）
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].url,"https://old.example.moe/config");
+  assert.equal(h.calls[0].header.Cookie,undefined);
+  h.calls[0].success({code:200,data:JSON.stringify({
+    A:sourceFixture({name:"MangaDex v2",apiUrl:"https://cn.example.top/",detailPath:"/comic/<id>",idType:"uuid"}),
+  })});
+  await new Promise((r)=>setImmediate(r));
+  await new Promise((r)=>setImmediate(r));
+
+  // 2. B 配置完全未变，不应写盘
+  assert.equal(h.calls.length,2);
+  h.calls[1].success({code:200,data:JSON.stringify({B:disk[1].B})});
+  await new Promise((r)=>setImmediate(r));
+  await new Promise((r)=>setImmediate(r));
+
+  // 3. C 在请求在途期间被用户删除，即使返回新配置也不得复活
+  assert.equal(h.calls.length,3);
+  delete h.global.API_SETTING.C;
+  disk=disk.filter((item)=>Object.keys(item)[0]!=="C");
+  h.calls[2].success({code:200,data:JSON.stringify({
+    C:sourceFixture({name:"Revived",apiUrl:"https://c-new.test"}),
+  })});
+  await new Promise((r)=>setImmediate(r));
+  await new Promise((r)=>setImmediate(r));
+
+  // 4. D 返回 HTTPS->HTTP 降级与内网地址均被拒绝
+  assert.equal(h.calls.length,4);
+  h.calls[3].success({code:200,data:JSON.stringify({
+    D:sourceFixture({name:"Downgraded",apiUrl:"http://d.test"}),
+  })});
+
+  const summary=await syncPromise;
+  assert.equal(summary.checked,4);
+  assert.equal(summary.updated,1);
+  assert.deepEqual(updatedKeys,["A"]);
+  assert.equal(writes,1);
+  assert.equal(h.global.API_SETTING.A.apiUrl,"https://cn.example.top");
+  assert.equal(h.global.API_SETTING.A.detailPath,"/comic/<id>");
+  assert.equal(h.global.API_SETTING.A.name,"MangaDex v2");
+  assert.equal(h.global.API_SETTING.A.idType,"uuid");
+  assert.equal(disk[0].A.apiUrl,"https://cn.example.top");
+  assert.equal(h.global.API_SETTING.C,undefined);
+  assert.equal(disk.some((item)=>Object.keys(item)[0]==="C"),false);
+  assert.equal(h.global.API_SETTING.D.apiUrl,"https://d.test");
+  assert.equal(h.api.isSafeConfigUpdate({apiUrl:"https://pub.test"},{apiUrl:"https://127.0.0.1:3001"}),false);
+  assert.equal(h.api.isSafeConfigUpdate({apiUrl:"https://pub.test"},{apiUrl:"https://localhost:3001"}),false);
+});
+
+test("oobe: optional source is not forced by default, adds live canonical config, and can be removed like third-party",async()=>{
+  const h=harness();
+  let disk=[];
+  const toasts=[];
+  h.global.OPTIONAL_SOURCES={
+    MangaDex:sourceFixture({name:"MangaDex",apiUrl:"https://mangadex.yzf.moe",type:"mangadex",idType:"uuid"}),
+  };
+  h.global.DEFAULT_API_SETTING={};
+  h.global.API_SETTING={using:""};
+  h.global.buildin=[];
+  h.global.APP_SETTING={imageSize:480,imageQuality:50,imagePreTranscode:true,preferBridge:false};
+  h.global.getDeviceSupportLevel=()=>"ok";
+  h.global.isXiaomiSmartBand10Pro=()=>false;
+  h.global.deviceProduct="Watch";
+  h.global.getTime=()=>"12:00";
+  h.global.createConfirmGuard=()=>()=>true;
+  h.global.$api=h.api;
+  h.global.$storage={
+    SOURCES_URI:"internal://files/sources.json",
+    writeSettings:()=>Promise.resolve(),
+    updateJsonFile:(uri,fallback,updater)=>{
+      disk=updater(disk);
+      return Promise.resolve(disk);
+    },
+  };
+  const ctx=vm.createContext({
+    global:h.global,Promise,setTimeout,clearTimeout,console:{error(){}},
+    router:{push(){},back(){},replace(){}},
+    prompt:{showToast:(o)=>toasts.push(o.message)},
+  });
+  const oobeCode=fs.readFileSync(new URL("../src/pages/oobe/oobe.ux",import.meta.url),"utf8")
+    .match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .*;\r?\n/gm,"")
+    .replace("export default","globalThis.page =");
+  vm.runInContext(oobeCode,ctx);
+  const page=ctx.page;
+  Object.assign(page,page.private);
+  page.$t=(k)=>k;
+  page.mode="firstRun";
+  page.onInit();
+
+  // 启动时不强制加入任何默认源，仅在可选项列表展示
+  assert.equal(page.sourceList.length,0);
+  assert.equal(page.optionalSourceList.length,1);
+  assert.equal(page.optionalSourceList[0].key,"MangaDex");
+  assert.equal(page.optionalSourceList[0].added,false);
+  assert.equal(h.calls.length,0);
+
+  // 点击添加：拉取 /config 并落盘重定向后的最新域名（不保存旧网址）
+  page.addOptionalSource("MangaDex");
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].url,"https://mangadex.yzf.moe/config");
+  assert.equal(h.calls[0].header.Cookie,undefined);
+  h.calls[0].success({code:200,data:JSON.stringify({
+    MangaDex:sourceFixture({name:"MangaDex",apiUrl:"https://mangadex.yuzifu.top",detailPath:"/comic/<id>",type:"mangadex",idType:"uuid"}),
+  })});
+  await new Promise((r)=>setImmediate(r));
+  await new Promise((r)=>setImmediate(r));
+
+  assert.equal(h.global.API_SETTING.using,"MangaDex");
+  assert.equal(h.global.API_SETTING.MangaDex.apiUrl,"https://mangadex.yuzifu.top");
+  assert.equal(disk.length,1);
+  assert.equal(disk[0].MangaDex.apiUrl,"https://mangadex.yuzifu.top");
+  assert.equal(page.optionalSourceList[0].added,true);
+  assert.equal(page.sourceList[0].buildin,false);
+  assert.equal(page.sourceList[0].status,"ok");
+
+  // 与第三方源完全同权：可以随时移除，移除后不复活
+  page.removeSource("MangaDex");
+  await new Promise((r)=>setImmediate(r));
+  assert.equal(h.global.API_SETTING.MangaDex,undefined);
+  assert.equal(h.global.API_SETTING.using,"");
+  assert.equal(disk.length,0);
+  assert.equal(page.optionalSourceList[0].added,false);
+  assert.ok(toasts.includes("oobe.source.added"));
+
+  // 新用户完成 OOBE（即使未添加任何源）后标记 builtinMigrated，下次启动不会误触发老用户迁移
+  page.finish();
+  assert.equal(h.global.APP_SETTING.oobeDone,true);
+  assert.equal(h.global.APP_SETTING.builtinMigrated,true);
+});
+
+test("migration: legacy user without sources.json migrates once via live /config; deleted [] or new user never migrates",async()=>{
+  const h=harness();
+  let disk=[];
+  let savedSettings=null;
+  h.global.OPTIONAL_SOURCES={
+    MangaDex:sourceFixture({name:"MangaDex",apiUrl:"https://mangadex.yzf.moe",type:"mangadex",idType:"uuid"}),
+  };
+  h.global.API_SETTING={using:""};
+  h.global.APP_SETTING={oobeDone:true};
+  h.global.bootstrapSourcesMissing=true;
+
+  const updateJsonFile=(uri,fallback,updater)=>{
+    disk=updater(disk);
+    return Promise.resolve(disk);
+  };
+  const writeSettings=(s)=>{
+    savedSettings={...s};
+    return Promise.resolve();
+  };
+
+  // 1. 老用户首次升级且在线：拉取 /config 拿到最新落地域名写入 sources.json，并标 builtinMigrated=true
+  let notified=0;
+  const p1=h.api.migrateLegacyBuiltinSources({
+    updateJsonFile,
+    sourcesUri:"internal://files/sources.json",
+    writeSettings,
+    onMigrated:()=>{notified++;},
+  });
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].url,"https://mangadex.yzf.moe/config");
+  assert.equal(h.calls[0].header.Cookie,undefined);
+  h.calls[0].success({code:200,data:JSON.stringify({
+    MangaDex:sourceFixture({name:"MangaDex",apiUrl:"https://mangadex.yuzifu.top",detailPath:"/comic/<id>",type:"mangadex",idType:"uuid"}),
+  })});
+  const r1=await p1;
+  assert.deepEqual({...r1},{migrated:true,count:1});
+  assert.equal(notified,1);
+  assert.equal(h.global.API_SETTING.using,"MangaDex");
+  assert.equal(h.global.API_SETTING.MangaDex.apiUrl,"https://mangadex.yuzifu.top");
+  assert.equal(disk[0].MangaDex.apiUrl,"https://mangadex.yuzifu.top");
+  assert.equal(savedSettings.builtinMigrated,true);
+  assert.equal(h.global.bootstrapSourcesMissing,false);
+
+  // 2. 删除该源后再次启动：因 builtinMigrated=true 且 sources.json 存在（非 NOT_FOUND），绝不复活
+  delete h.global.API_SETTING.MangaDex;
+  h.global.API_SETTING.using="";
+  disk=[];
+  const r2=await h.api.migrateLegacyBuiltinSources({updateJsonFile,sourcesUri:"internal://files/sources.json",writeSettings});
+  assert.deepEqual({...r2},{migrated:false,count:0});
+  assert.equal(h.calls.length,1);
+
+  // 3. 曾主动删空 sources.json（文件存在为 []，bootstrapSourcesMissing=false）的老用户不迁移
+  h.global.APP_SETTING={oobeDone:true};
+  h.global.bootstrapSourcesMissing=false;
+  const r3=await h.api.migrateLegacyBuiltinSources({updateJsonFile,sourcesUri:"internal://files/sources.json",writeSettings});
+  assert.deepEqual({...r3},{migrated:false,count:0});
+  assert.equal(h.calls.length,1);
+
+  // 3.5 全新安装（无 settings.json、未完成 OOBE）不迁移
+  h.global.APP_SETTING={};
+  h.global.bootstrapSettingsExisted=false;
+  h.global.bootstrapSourcesMissing=true;
+  const r3b=await h.api.migrateLegacyBuiltinSources({updateJsonFile,sourcesUri:"internal://files/sources.json",writeSettings});
+  assert.deepEqual({...r3b},{migrated:false,count:0});
+  assert.equal(h.calls.length,1);
+
+  // 4. 迁移在途期间用户通过 AstroBox 同步了自定义源，不得覆盖或强行塞入
+  h.global.APP_SETTING={oobeDone:true};
+  h.global.bootstrapSourcesMissing=true;
+  const p4=h.api.migrateLegacyBuiltinSources({updateJsonFile,sourcesUri:"internal://files/sources.json",writeSettings});
+  assert.equal(h.calls.length,2);
+  disk=[{Custom:sourceFixture({name:"Custom",apiUrl:"https://custom.test"})}];
+  h.calls[1].fail("offline",7);
+  const r4=await p4;
+  assert.deepEqual({...r4},{migrated:false,count:0});
+  assert.equal(disk.length,1);
+  assert.equal(Object.keys(disk[0])[0],"Custom");
+  assert.equal(h.global.APP_SETTING.builtinMigrated,true);
 });

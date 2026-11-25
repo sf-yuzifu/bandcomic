@@ -424,6 +424,296 @@ export function apiFetch(options) {
   });
 }
 
+const SOURCE_CONFIG_TIMEOUT_MS = 15000;
+
+function extractHost(url) {
+  const match = String(url || "").match(/^https?:\/\/(\[[0-9a-f:]+\]|[^\s/?#:@<>%]+)/i);
+  return match ? match[1].toLowerCase() : "";
+}
+
+function isLocalOrPrivateHost(url) {
+  const host = extractHost(url);
+  if (!host) return false;
+  if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "0.0.0.0") {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!ipv4) return false;
+  const a = Number(ipv4[1]);
+  const b = Number(ipv4[2]);
+  return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+}
+
+export function isSafeConfigUpdate(currentConfig, remoteConfig) {
+  if (!remoteConfig || typeof remoteConfig !== "object") return false;
+  const currentUrl = String((currentConfig && currentConfig.apiUrl) || "").trim();
+  const nextUrl = String(remoteConfig.apiUrl || "").trim();
+  if (!nextUrl) return false;
+  // 禁止 HTTPS 静默降级为明文 HTTP
+  if (/^https:\/\//i.test(currentUrl) && /^http:\/\//i.test(nextUrl)) {
+    return false;
+  }
+  // 禁止公网源被配置错误的反代改写成 localhost / 内网地址
+  if (currentUrl && !isLocalOrPrivateHost(currentUrl) && isLocalOrPrivateHost(nextUrl)) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeSourceEntry(config) {
+  if (!config || typeof config !== "object") return {};
+  const normalized = { ...config };
+  if (typeof normalized.apiUrl === "string") {
+    normalized.apiUrl = normalized.apiUrl.replace(/\/+$/, "");
+  }
+  return normalized;
+}
+
+export function sourceConfigChanged(currentConfig, nextConfig) {
+  const a = normalizeSourceEntry(currentConfig);
+  const b = normalizeSourceEntry(nextConfig);
+  const keys = Object.keys(a).concat(Object.keys(b));
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (a[k] !== b[k]) return true;
+  }
+  return false;
+}
+
+// 拉取并校验指定源的最新 /config（匿名请求，绝不携带 Cookie）
+export function fetchLatestSourceConfig(sourceKey, sourceConfig, options = {}) {
+  const baseUrl = String((sourceConfig && sourceConfig.apiUrl) || "").replace(/\/+$/, "");
+  const name = (sourceConfig && sourceConfig.name) || sourceKey;
+  if (!sourceKey || !baseUrl) {
+    return Promise.resolve({ ok: false, status: "missing", key: sourceKey, name: name, apiUrl: baseUrl });
+  }
+  const timeoutMs = typeof options.timeoutMs === "number" && options.timeoutMs > 0
+    ? options.timeoutMs
+    : SOURCE_CONFIG_TIMEOUT_MS;
+  return new Promise((resolve) => {
+    let settled = false;
+    let req = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      if (req && typeof req.cancel === "function") {
+        try {
+          req.cancel();
+        } catch (e) {}
+      }
+      finish({ ok: false, status: "timeout", key: sourceKey, name: name, apiUrl: baseUrl, code: FETCH_ERROR.TIMEOUT });
+    }, timeoutMs);
+    req = apiFetch({
+      url: baseUrl + "/config",
+      responseType: "text",
+      sourceKey: sourceKey,
+      anonymous: true,
+      success: (response) => {
+        const statusCode = getHttpStatus(response);
+        if (!isHttpSuccess(response)) {
+          finish({ ok: false, status: "http", code: statusCode, key: sourceKey, name: name, apiUrl: baseUrl });
+          return;
+        }
+        const directory = validSourceDirectory(safeJsonParse(response.data, null));
+        const remote = directory[sourceKey];
+        if (!remote || !isSafeConfigUpdate(sourceConfig, remote)) {
+          finish({ ok: false, status: "invalid", key: sourceKey, name: name, apiUrl: baseUrl });
+          return;
+        }
+        finish({ ok: true, status: "ok", key: sourceKey, name: remote.name || name, apiUrl: remote.apiUrl, config: remote });
+      },
+      fail: (data, code) => {
+        const numericCode = Number(code);
+        if (Number.isInteger(numericCode) && numericCode >= 400 && numericCode <= 599) {
+          finish({ ok: false, status: "http", code: numericCode, key: sourceKey, name: name, apiUrl: baseUrl, data: data });
+          return;
+        }
+        const classified = classifyFetchError(data, code);
+        finish({
+          ok: false,
+          status: classified.status || "unknown",
+          code: classified.code,
+          key: sourceKey,
+          name: name,
+          apiUrl: baseUrl,
+          data: classified.message || data,
+        });
+      },
+    });
+  });
+}
+
+// 将校验通过的最新源配置原子写回 sources.json 并同步内存；
+// 若请求在途期间用户已删除或手动修改了该源，则放弃覆盖（不复活已删源）
+export function applyUpdatedSourceConfig(sourceKey, originalApiUrl, nextConfig, options = {}) {
+  const current = global.API_SETTING && global.API_SETTING[sourceKey];
+  if (!current || validateSourceConfig(sourceKey, nextConfig) || !isSafeConfigUpdate(current, nextConfig)) {
+    return Promise.resolve(false);
+  }
+  const normalizedOriginal = String(originalApiUrl || "").replace(/\/+$/, "");
+  const currentUrl = String(current.apiUrl || "").replace(/\/+$/, "");
+  if (normalizedOriginal && currentUrl !== normalizedOriginal) {
+    return Promise.resolve(false);
+  }
+  const normalizedNext = normalizeSourceEntry(nextConfig);
+  if (!sourceConfigChanged(current, normalizedNext)) {
+    return Promise.resolve(false);
+  }
+  const updateFn = options.updateJsonFile || (global.$storage && global.$storage.updateJsonFile);
+  const sourcesUri = options.sourcesUri || (global.$storage && global.$storage.SOURCES_URI);
+  if (typeof updateFn !== "function" || !sourcesUri) {
+    global.API_SETTING[sourceKey] = { ...normalizedNext };
+    return Promise.resolve(true);
+  }
+  let applied = false;
+  return updateFn(sourcesUri, [], (existing) => {
+    const list = Array.isArray(existing) ? existing.slice() : [];
+    for (let i = 0; i < list.length; i++) {
+      const entry = list[i];
+      if (!entry || typeof entry !== "object") continue;
+      if (Object.keys(entry)[0] !== sourceKey) continue;
+      const stored = entry[sourceKey];
+      const storedUrl = String((stored && stored.apiUrl) || "").replace(/\/+$/, "");
+      if (normalizedOriginal && storedUrl !== normalizedOriginal) {
+        return list;
+      }
+      list[i] = { [sourceKey]: { ...normalizedNext } };
+      applied = true;
+      return list;
+    }
+    return list;
+  }).then(
+    () => {
+      if (applied && global.API_SETTING && global.API_SETTING[sourceKey]) {
+        global.API_SETTING[sourceKey] = { ...normalizedNext };
+        return true;
+      }
+      return false;
+    },
+    () => false
+  );
+}
+
+// 启动时串行校验全部已配置源的 /config，若有新配置则静默全量更新（不阻塞主流程）
+export function syncAllSourcesConfig(options = {}) {
+  const setting = global.API_SETTING || {};
+  const keys = Object.keys(setting).filter((key) => key !== "using");
+  let checked = 0;
+  let updated = 0;
+
+  function step(index) {
+    if (index >= keys.length) {
+      return Promise.resolve({ checked: checked, updated: updated });
+    }
+    const key = keys[index];
+    const current = global.API_SETTING && global.API_SETTING[key];
+    if (!current || !current.apiUrl) {
+      return step(index + 1);
+    }
+    const snapshot = { ...current };
+    const originalApiUrl = String(snapshot.apiUrl || "").replace(/\/+$/, "");
+    checked += 1;
+    return fetchLatestSourceConfig(key, snapshot, options)
+      .then((result) => {
+        if (!result || !result.ok || !result.config) return false;
+        return applyUpdatedSourceConfig(key, originalApiUrl, result.config, options).then((changed) => {
+          if (changed) {
+            updated += 1;
+            if (typeof options.onUpdated === "function") {
+              try {
+                options.onUpdated(key, result.config);
+              } catch (e) {}
+            }
+          }
+          return changed;
+        });
+      })
+      .catch(() => false)
+      .then(() => step(index + 1));
+  }
+
+  return step(0);
+}
+
+// 方案 A：老用户升级后的一次性平滑迁移——
+// 仅当 settings.json 已有配置（非新用户）、sources.json 从未创建（NOT_FOUND，而非主动删空 []）、
+// 且尚未迁移（!builtinMigrated）时，将可选源通过 /config 拉取最新配置一次性写入 sources.json，
+// 迁移后即与第三方源完全同权（可删、删完永不复活），并标记 builtinMigrated = true。
+export function migrateLegacyBuiltinSources(options = {}) {
+  const optional = validSourceDirectory(global.OPTIONAL_SOURCES || {});
+  const keys = Object.keys(optional);
+  const existingKeys = Object.keys(global.API_SETTING || {}).filter((k) => k !== "using");
+  if (
+    !keys.length ||
+    existingKeys.length > 0 ||
+    !global.bootstrapSourcesMissing ||
+    !global.APP_SETTING ||
+    !(global.APP_SETTING.oobeDone || global.bootstrapSettingsExisted) ||
+    global.APP_SETTING.builtinMigrated
+  ) {
+    return Promise.resolve({ migrated: false, count: 0 });
+  }
+
+  const updateFn = options.updateJsonFile || (global.$storage && global.$storage.updateJsonFile);
+  const sourcesUri = options.sourcesUri || (global.$storage && global.$storage.SOURCES_URI);
+  const writeSettingsFn = options.writeSettings || (global.$storage && global.$storage.writeSettings);
+  const entries = [];
+
+  function resolveKey(index) {
+    if (index >= keys.length) {
+      return Promise.resolve(entries);
+    }
+    const key = keys[index];
+    return fetchLatestSourceConfig(key, optional[key], options)
+      .then((result) => {
+        const cfg = result && result.ok && result.config ? result.config : optional[key];
+        entries.push({ [key]: { ...cfg } });
+      })
+      .catch(() => {
+        entries.push({ [key]: { ...optional[key] } });
+      })
+      .then(() => resolveKey(index + 1));
+  }
+
+  return resolveKey(0).then((list) => {
+    if (!list.length) return { migrated: false, count: 0 };
+    let wrote = false;
+    const commit =
+      typeof updateFn === "function" && sourcesUri
+        ? updateFn(sourcesUri, [], (existing) => {
+            if (Array.isArray(existing) && existing.length > 0) {
+              return existing;
+            }
+            wrote = true;
+            return list;
+          })
+        : Promise.resolve((wrote = true));
+    return commit.then(
+      () => {
+        if (wrote) {
+          mergeSourcesToGlobal(list);
+        }
+        global.bootstrapSourcesMissing = false;
+        global.APP_SETTING.builtinMigrated = true;
+        if (typeof writeSettingsFn === "function") {
+          Promise.resolve(writeSettingsFn(global.APP_SETTING)).catch(() => {});
+        }
+        if (wrote && typeof options.onMigrated === "function") {
+          try {
+            options.onMigrated(list);
+          } catch (e) {}
+        }
+        return { migrated: wrote, count: wrote ? list.length : 0 };
+      },
+      () => ({ migrated: false, count: 0 })
+    );
+  });
+}
+
 // 探测源 /config 是否可用（OOBE 快速检查 / 全源检测共用）
 // status: ok | missing | ssl | timeout | domain | connection | http | invalid | unknown
 export function checkSourceHealth(sourceKey) {
@@ -450,7 +740,15 @@ export function checkSourceHealth(sourceKey) {
           resolve({ status: "invalid", key: sourceKey, name: name, apiUrl: apiUrl });
           return;
         }
-        resolve({ status: "ok", key: sourceKey, name: name, apiUrl: apiUrl });
+        const remote = normalizeSourceEntry(data[sourceKey]);
+        const safeConfig = isSafeConfigUpdate(source, remote) ? remote : null;
+        resolve({
+          status: "ok",
+          key: sourceKey,
+          name: (safeConfig && safeConfig.name) || name,
+          apiUrl: (safeConfig && safeConfig.apiUrl) || apiUrl,
+          config: safeConfig,
+        });
       },
       fail: (data, code) => {
         const classified = classifyFetchError(data, code);
