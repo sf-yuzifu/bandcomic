@@ -91,6 +91,10 @@ export function classifyFetchError(data, code) {
   if (type === "unknown" && (code === 300 || code === 0) && /ssl|certificate/i.test(msg)) {
     type = "ssl";
   }
+  // Vela 原生 fetch 的 JSON 解析失败固定返回 "responseType dosen't match response data"（框架码 200）
+  if (type === "unknown" && /responseType\s+(?:dosen't|doesn't)\s+match/i.test(msg)) {
+    type = "invalid";
+  }
   return { status: type, code: effectiveCode, message: msg };
 }
 
@@ -128,6 +132,9 @@ function resolveHttpDesc(statusCode, t) {
 }
 
 function resolveCurlDesc(curlCode, errorType, t) {
+  if (errorType === "invalid") {
+    return typeof t === "function" ? t("error.invalidResponse") : "Invalid response from comic source";
+  }
   if (typeof t === "function") {
     if (curlCode) {
       const key = `error.curl.${curlCode}`;
@@ -138,7 +145,14 @@ function resolveCurlDesc(curlCode, errorType, t) {
       const key = `error.${errorType}`;
       const localized = t(key);
       if (localized && localized !== key) return localized;
+      if (errorType === "ssl") {
+        const sslFallback = t("error.curl.35");
+        if (sslFallback && sslFallback !== "error.curl.35") return sslFallback;
+      }
     }
+  }
+  if (errorType === "ssl" && !DEFAULT_CURL_ERROR_DESC[curlCode]) {
+    return DEFAULT_CURL_ERROR_DESC[35];
   }
   return DEFAULT_CURL_ERROR_DESC[curlCode] || (typeof t === "function" ? t("error.networkError") : "Network error");
 }
@@ -179,8 +193,9 @@ export function formatApiError(data, code, options = {}) {
     }
   }
 
+  // 仅把 4xx/5xx 视作 HTTP 错误码；Vela 原生框架错误码 200/300 不应伪装成 HTTP 状态码
   const numericCode = Number(code);
-  if (Number.isInteger(numericCode) && numericCode >= 100 && numericCode <= 599) {
+  if (Number.isInteger(numericCode) && numericCode >= 400 && numericCode <= 599) {
     statusCode = numericCode;
   }
 
@@ -223,7 +238,7 @@ export function formatApiError(data, code, options = {}) {
   }
 
   const desc = resolveCurlDesc(curlCode, errorType, t);
-  const isGenericCurlMsg = /timed?\s*out|resolve\s*host|connection\s*refused|ssl|handshake|empty\s*reply/i.test(rawMsg);
+  const isGenericCurlMsg = /timed?\s*out|resolve\s*host|connection\s*refused|ssl|handshake|empty\s*reply|responseType\s+(?:dosen't|doesn't)\s+match/i.test(rawMsg);
   const isCustomRaw = rawMsg && rawMsg !== "unknown" && !rawMsg.startsWith("error code:") && !isGenericCurlMsg;
   const finalDesc = isCustomRaw ? rawMsg : desc;
   return {

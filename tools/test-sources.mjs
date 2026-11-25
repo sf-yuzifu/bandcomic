@@ -144,6 +144,7 @@ test("sources: formatApiError extracts rich diagnostic info across all statuses,
       "error.curl.35":"SSL握手失败(建议开启网桥)",
       "error.curl.6":"域名解析失败(DNS异常)",
       "error.curl.7":"无法连接服务器(端口被拒/网络断开)",
+      "error.invalidResponse":"漫画源返回数据格式错误",
       "error.retryAfter":` (请等待${params?.seconds}秒重试)`,
     };
     return dict[key]||key;
@@ -195,4 +196,15 @@ test("sources: formatApiError extracts rich diagnostic info across all statuses,
   const eConn=format("connection refused",7,{sourceKey:"A",t:mockT});
   assert.equal(eConn.curlCode,7);
   assert.match(eConn.formatted,/无法连接服务器/);
+
+  // 8. Vela 原生框架码 200/300 不得伪装为 HTTP 状态码
+  const eMismatch=format("responseType dosen't match response data",200,{sourceKey:"A",t:mockT});
+  assert.equal(eMismatch.statusCode,null);
+  assert.equal(eMismatch.type,"invalid");
+  assert.equal(eMismatch.formatted,"[Fixture] 漫画源返回数据格式错误");
+
+  const eWrappedSsl=format("SSL handshake failed",300,{sourceKey:"A",t:mockT});
+  assert.equal(eWrappedSsl.statusCode,null);
+  assert.equal(eWrappedSsl.type,"ssl");
+  assert.match(eWrappedSsl.formatted,/SSL握手失败/);
 });
