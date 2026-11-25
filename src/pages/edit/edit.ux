@@ -22,14 +22,18 @@
       <span static>{{ $t("edit.title") }}</span>
     </text>
 
-    <list class="search-results" bounces="true">
+    <list
+      if="{{ sourceKeys.length > 0 }}"
+      class="search-results"
+      bounces="true"
+    >
       <list-item
-        for="{{ source in Object.keys(API_SETTING).filter((key) => key != 'using') }}"
+        for="{{ source in sourceKeys }}"
         type="source"
         class="result-item"
       >
         <text style="font-weight: bold">
-          {{ global.API_SETTING[source].name }}
+          {{ global.API_SETTING[source] && global.API_SETTING[source].name }}
         </text>
         <image
           if="{{ !global.buildin.includes(source) }}"
@@ -38,6 +42,11 @@
         ></image>
       </list-item>
     </list>
+
+    <div class="empty" if="{{ sourceKeys.length == 0 }}">
+      <image static src="/common/empty.png"></image>
+      <text static class="empty-text">{{ $t("offline.empty") }}</text>
+    </div>
 
     <img
       if.static="{{ global.screenShape != 'circle' }}"
@@ -97,15 +106,24 @@ export default {
     context: "",
     time: "",
     API_SETTING: global.API_SETTING,
+    sourceKeys: [],
+  },
+
+  syncSources() {
+    const setting = global.API_SETTING || {};
+    this.API_SETTING = setting;
+    this.sourceKeys = Object.keys(setting).filter((key) => key !== "using");
   },
 
   onInit() {
     this.destroyed = false;
+    this.syncSources();
   },
 
   onShow() {
     // 写入页面顶部时间
     this.time = getTime();
+    this.syncSources();
     // 输入法页面回传：确认走校验+写入流程，取消仅保留文本
     const imeResult = global.__imeResult;
     if (imeResult) {
@@ -179,7 +197,7 @@ export default {
               message: this.$t(protocol === "http" ? "edit.completeHttp" : "edit.complete"),
               duration: protocol === "http" ? 3000 : 2000,
             });
-            this.API_SETTING = global.API_SETTING;
+            this.syncSources();
           },
           ({ data: errData, code }) => {
             if (this.destroyed) return;
@@ -223,7 +241,7 @@ export default {
         ensureUsingSourceValid();
         if (this.destroyed) return;
         prompt.showToast({ message: this.$t("edit.del") });
-        this.API_SETTING = global.API_SETTING;
+        this.syncSources();
       },
       ({ data }) => {
         if (this.destroyed) return;
@@ -260,6 +278,21 @@ export default {
   width: 324px;
   margin-top: 10px;
   align-self: center;
+}
+
+.empty {
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  height: 65%;
+  flex-direction: column;
+}
+
+.empty-text {
+  margin-top: 24px;
+  font-size: 32px;
+  color: #ffffff;
+  font-weight: bold;
 }
 
 .result-item {
