@@ -957,32 +957,43 @@ export default {
 
   resolveLocalImage(baseUri, request, fallbackBaseUri) {
     const binUri = baseUri + ".bin";
+    const showImage = (uri) => {
+      if (!this.isImageRequestCurrent(request)) return;
+      this.images = uri;
+      this.onImageDisplayed();
+    };
+    const useBaseUri = () => {
+      if (!this.isImageRequestCurrent(request)) return;
+      file.access({
+        uri: baseUri,
+        success: () => showImage(baseUri),
+        fail: () => {
+          if (!this.isImageRequestCurrent(request)) return;
+          if (fallbackBaseUri) {
+            this.resolveLocalImage(fallbackBaseUri, request, null);
+            return;
+          }
+          this.enterErrorState();
+        },
+      });
+    };
     file.access({
       uri: binUri,
       success: () => {
         if (!this.isImageRequestCurrent(request)) return;
-        this.images = binUri;
-        this.onImageDisplayed();
-      },
-      fail: () => {
-        if (!this.isImageRequestCurrent(request)) return;
-        file.access({
-          uri: baseUri,
-          success: () => {
+        // 旧版本预解码的 `.bin` 可能是另一种 LVGL 头；先校验再展示，避免黑屏。
+        const validate = global.$imageFile && global.$imageFile.isValidImageFile;
+        if (!validate) {
+          showImage(binUri);
+          return;
+        }
+        validate(binUri, true, () => this.isImageRequestCurrent(request))
+          .then((valid) => {
             if (!this.isImageRequestCurrent(request)) return;
-            this.images = baseUri;
-            this.onImageDisplayed();
-          },
-          fail: () => {
-            if (!this.isImageRequestCurrent(request)) return;
-            if (fallbackBaseUri) {
-              this.resolveLocalImage(fallbackBaseUri, request, null);
-              return;
-            }
-            this.enterErrorState();
-          },
-        });
+            if (valid) showImage(binUri); else useBaseUri();
+          }, () => useBaseUri());
       },
+      fail: useBaseUri,
     });
   },
 

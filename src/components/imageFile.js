@@ -25,33 +25,25 @@ function matches(bytes, pos, text) {
   return true;
 }
 
-// 只检查文件头/长度，不把整张图读进 JS，也不触发图片解码。
-export function isImageHeader(bytes, length, allowLvgl) {
-  if (!bytes || bytes.length < 4 || length < 4) return false;
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return length > 4;
-  if (bytes.length >= 24 && bytes[0] === 0x89 && matches(bytes, 1, "PNG\r\n\x1a\n") &&
-      matches(bytes, 12, "IHDR")) {
-    return length >= 33 && u32(bytes, 16) !== 0 && u32(bytes, 20) !== 0;
-  }
-  if (bytes.length >= 10 && (matches(bytes, 0, "GIF87a") || matches(bytes, 0, "GIF89a"))) {
-    return length > 13 && u16(bytes, 6) > 0 && u16(bytes, 8) > 0;
-  }
-  if (matches(bytes, 0, "RIFF") && matches(bytes, 8, "WEBP")) {
-    return length >= 20 && u32(bytes, 4) + 8 === length;
-  }
-  if (bytes.length >= 26 && matches(bytes, 0, "BM")) {
-    return length >= 26 && u32(bytes, 2) === length;
-  }
-  if (!allowLvgl) return false;
+function deviceLvglMajor(lvglMajor) {
+  const explicit = Number(lvglMajor);
+  if (explicit === 8 || explicit === 9) return explicit;
+  const installed = typeof global !== "undefined" ? Number(global.DEVICE_LVGL_MAJOR) : 9;
+  return installed === 8 ? 8 : 9;
+}
 
-  // LVGL 9 使用 12 字节头；支持正常 stride 以及压缩标志，不误当 LVGL 8。
-  if (bytes[0] === 0x19 && bytes.length >= 12) {
-    const width = u16(bytes, 4), height = u16(bytes, 6), stride = u16(bytes, 8);
-    return bytes[1] > 0 && width > 0 && height > 0 && u16(bytes, 10) === 0 &&
-      ((u16(bytes, 2) & 8) ? length > 12 : stride > 0 && length >= 12 + stride * height);
-  }
+// LVGL 9 使用 12 字节 bitfield 头（Vela 固件的 LVGL 9.1/9.2）；
+// 支持正常 stride 以及压缩标志，不误当 LVGL 8。
+function isLvgl9Bin(bytes, length) {
+  if (bytes.length < 12 || bytes[0] !== 0x19 || bytes[1] !== 10) return false;
+  const flags = u16(bytes, 2), width = u16(bytes, 4), height = u16(bytes, 6);
+  const stride = u16(bytes, 8);
+  if (width === 0 || height === 0 || u16(bytes, 10) !== 0) return false;
+  return (flags & 8) ? length > 12 : stride >= width && length >= 12 + stride * height;
+}
 
-  // bandcomic 各源的 LVGL 8：4 字节小端头，cf=10，256 项 BGRA 调色板。
+// bandcomic 各源的 LVGL 8：4 字节小端头，cf=10，256 项 BGRA 调色板。
+function isLvgl8Bin(bytes, length) {
   const header = u32(bytes, 0);
   const cf = header & 31, width = (header >>> 10) & 2047, height = header >>> 21;
   if ((header & 0x3e0) !== 0 || width === 0 || height === 0) return false;
@@ -73,7 +65,29 @@ export function isImageHeader(bytes, length, allowLvgl) {
   return !!bpp && length === 4 + pixels * bpp;
 }
 
-export function isValidImageFile(uri, allowLvgl, isCurrent) {
+// 只检查文件头/长度，不把整张图读进 JS，也不触发图片解码。
+// lvglMajor 省略时读取设备能力；v8/v9 头严格区分，避免 v9 设备接受 v8 `.bin` 后黑屏。
+export function isImageHeader(bytes, length, allowLvgl, lvglMajor) {
+  if (!bytes || bytes.length < 4 || length < 4) return false;
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return length > 4;
+  if (bytes.length >= 24 && bytes[0] === 0x89 && matches(bytes, 1, "PNG\r\n\x1a\n") &&
+      matches(bytes, 12, "IHDR")) {
+    return length >= 33 && u32(bytes, 16) !== 0 && u32(bytes, 20) !== 0;
+  }
+  if (bytes.length >= 10 && (matches(bytes, 0, "GIF87a") || matches(bytes, 0, "GIF89a"))) {
+    return length > 13 && u16(bytes, 6) > 0 && u16(bytes, 8) > 0;
+  }
+  if (matches(bytes, 0, "RIFF") && matches(bytes, 8, "WEBP")) {
+    return length >= 20 && u32(bytes, 4) + 8 === length;
+  }
+  if (bytes.length >= 26 && matches(bytes, 0, "BM")) {
+    return length >= 26 && u32(bytes, 2) === length;
+  }
+  if (!allowLvgl) return false;
+  return deviceLvglMajor(lvglMajor) >= 9 ? isLvgl9Bin(bytes, length) : isLvgl8Bin(bytes, length);
+}
+
+export function isValidImageFile(uri, allowLvgl, isCurrent, lvglMajor) {
   return new Promise((resolve, reject) => {
     const active = () => !isCurrent || isCurrent();
     if (!active()) { resolve(false); return; }
@@ -93,7 +107,7 @@ export function isValidImageFile(uri, allowLvgl, isCurrent) {
             if (!active()) { resolve(false); return; }
             const buffer = data && data.buffer;
             const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : buffer;
-            resolve(isImageHeader(bytes, info.length, allowLvgl));
+            resolve(isImageHeader(bytes, info.length, allowLvgl, lvglMajor));
           },
           fail: (data, code) => reject({ data: data, code: code }),
         });

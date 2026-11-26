@@ -157,7 +157,7 @@ import file from "@system.file";
 import prompt from "@system.prompt";
 
 // 共享模块统一挂 global（见 app.ux），页面不再 import 防 bundle 重复打包
-const { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix } = global.$img;
+const { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl } = global.$img;
 const { updateComicMeta, isAlreadyExistsError, readComics } = global.$storage;
 const { apiFetch, buildPhotoUrl, FETCH_ERROR, getHttpStatus, isHttpSuccess, getSourceContext, formatApiError } = global.$api;
 const { isValidImageFile, deleteImageTemp } = global.$imageFile;
@@ -1234,7 +1234,7 @@ export default {
   async downloadPage(page, folderUri, retryCount = 0, state = this._downloadState) {
     this.checkDownloadActive(state);
     const settings = state.imageSettings;
-    const preTranscode = !!settings.imagePreTranscode;
+    const preTranscode = shouldUseLvgl(!!settings.imagePreTranscode);
     const imageUrl = addImageParams(
       state.imageCache[page - 1],
       parseInt(settings.imageSize, 10) || 480,

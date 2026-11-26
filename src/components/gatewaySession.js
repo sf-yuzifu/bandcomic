@@ -11,13 +11,19 @@ const completed = [];
 let pendingResult = null;
 let resumableStage = null;
 
+function lvglMajorOf(profile) {
+  return profile.lvglMajor == null ? null : Number(profile.lvglMajor);
+}
+
 function isSameProfile(a, b) {
   if (!a || !b) return a === b;
   return (
     Number(a.width || 0) === Number(b.width || 0) &&
     Number(a.quality || 0) === Number(b.quality || 0) &&
     !!(a.ifPng || a.ifPNG) === !!(b.ifPng || b.ifPNG) &&
-    !!(a.ifLvgl || a.ifLVGL) === !!(b.ifLvgl || b.ifLVGL)
+    !!(a.ifLvgl || a.ifLVGL) === !!(b.ifLvgl || b.ifLVGL) &&
+    // 旧任务没有 lvglMajor（当时固定 v8），不能和新版 v9 产物混用。
+    lvglMajorOf(a) === lvglMajorOf(b)
   );
 }
 

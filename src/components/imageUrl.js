@@ -43,15 +43,30 @@ export function addCoverParams(url, settings = global.APP_SETTING) {
   return addImageParams(url, 80, parseInt(settings.imageQuality, 10) || 50, undefined, settings);
 }
 
+// 旧插件只会生成 v8 `.bin`；v9 设备上继续请求预解码会得到无法显示的黑图。
+// 新插件在 hs_ping caps 里声明 lvgl=9；未声明时临时退回普通 JPEG/PNG。
+function pluginBlocksLvgl() {
+  const deviceMajor = Number(global.DEVICE_LVGL_MAJOR) || 9;
+  const pluginMajor = Number(global.PLUGIN_LVGL_MAJOR) || 0;
+  return !!global.PLUGIN_CONNECTED && deviceMajor >= 9 && pluginMajor < 9;
+}
+
+// 下载落盘需要和 URL 使用同一个判断，避免“JPEG 内容 + .bin 后缀”。
+export function shouldUseLvgl(preTranscode = global.APP_SETTING.imagePreTranscode) {
+  return !!preTranscode && !pluginBlocksLvgl();
+}
+
 export function appendLvglSuffix(url, suffix, preTranscode = global.APP_SETTING.imagePreTranscode) {
   let result = url;
-  if (preTranscode) {
+  const useLvgl = shouldUseLvgl(preTranscode);
+  if (useLvgl) {
     result = addUrlParam(result, "ifLVGL", 1);
+    result = addUrlParam(result, "lvgl", global.DEVICE_LVGL_MAJOR || 9);
   }
   // 通过 "#/文件名" 让固件按斜杠分段取临时文件名时拿到干净的名字，
   // 避免 query 里的 ? & = 等字符进入临时文件名导致系统异常
   // 普通 JPEG/PNG 按内容识别，只有 LVGL 要求 .bin 后缀。
-  const ext = preTranscode ? ".bin" : "";
+  const ext = useLvgl ? ".bin" : "";
   const safeName = String(suffix).replace(/[^\w.-]+/g, "_");
   return result.split("#")[0] + "#/" + safeName + ext;
 }

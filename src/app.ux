@@ -1,7 +1,7 @@
 <script>
 import device from "@system.device";
 import app from "@system.app";
-import { DEVICE_RESERVED_SPACE, getDeviceSupportLevel } from "./config/deviceConfig";
+import { DEVICE_RESERVED_SPACE, getDeviceSupportLevel, getDeviceLvglMajor } from "./config/deviceConfig";
 import buildConfig from "./config/buildConfig";
 import * as $storage from "./components/storage";
 import * as $api from "./components/api";
@@ -78,6 +78,11 @@ global.getReservedSpace = function (totalStorage) {
 };
 
 global.deviceProduct = "";
+// 设备 LVGL 大版本；未知默认 9（新机型方向），仅已确认的 v8 机型走查表。
+global.DEVICE_LVGL_MAJOR = 9;
+// 插件握手能力：旧插件不声明 lvgl，无法生成新版设备需要的 v9 `.bin`。
+global.PLUGIN_CONNECTED = false;
+global.PLUGIN_LVGL_MAJOR = 0;
 
 global.isXiaomiSmartBand10Pro = function () {
   return deviceInfo.product === "Xiaomi Smart Band 10 Pro";
@@ -111,6 +116,7 @@ device.getInfo({
       region: deviceRet.region,
     };
     global.deviceProduct = deviceRet.product || "";
+    global.DEVICE_LVGL_MAJOR = getDeviceLvglMajor(deviceRet.product);
     global.applyDeviceRecommendedSettings();
   },
 });

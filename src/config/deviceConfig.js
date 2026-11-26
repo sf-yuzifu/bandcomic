@@ -35,6 +35,19 @@ export function getDeviceSupportLevel(product, screenShape) {
   return "unknown";
 }
 
+// 已确认只支持 LVGL v8 `.bin` 的存量机型（按 product 前缀匹配，兼容 eSIM/尺寸后缀）。
+// 未列出的设备一律按 v9：当前 S4/S5/Redmi Watch 5/6、Band 10 Pro 等新固件均为 v9；
+// 旧版快应用不走这里（插件按 v8 兼容）。后续发现 v8-only 机型时只加这一张表。
+const LVGL8_PRODUCTS = [
+  "Xiaomi Smart Band 9 Pro",
+  "Xiaomi Watch S3",
+];
+
+export function getDeviceLvglMajor(product) {
+  const name = String(product || "");
+  return LVGL8_PRODUCTS.some((prefix) => name.indexOf(prefix) === 0) ? 8 : 9;
+}
+
 export const DEVICE_RESERVED_SPACE = {
   "Xiaomi Smart Band 9 Pro": 64 * 1024 * 1024,
   "Xiaomi Watch S3": 1024 * 1024 * 1024,

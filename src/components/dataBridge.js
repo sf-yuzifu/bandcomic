@@ -1603,6 +1603,9 @@ export function createDataBridge(interConnect) {
     // 新会话打断可能在途的滑窗同步：旧会话帧序号对新 frontier 无意义
     stopSync();
     _pluginCaps = parsed && parsed.caps && typeof parsed.caps === "object" ? parsed.caps : null;
+    // 记录插件能力：旧插件没有 lvgl 字段，v9 设备上必须退回普通图片。
+    global.PLUGIN_CONNECTED = true;
+    global.PLUGIN_LVGL_MAJOR = Number(_pluginCaps && _pluginCaps.lvgl) || 0;
     deviceDeletes.beginSession(parsed.session);
     const nativeFetchCap =
       typeof isNativeFetchSupported === "function" ? isNativeFetchSupported() : false;
@@ -1613,6 +1616,8 @@ export function createDataBridge(interConnect) {
         settings: global.APP_SETTING || {},
         caps: {
           importWindow: IMPORT_WINDOW,
+          // .bin 头版本能力：未知/缺省由插件按 v9 处理；旧版快应用不发此字段。
+          lvgl: global.DEVICE_LVGL_MAJOR || 9,
           syncSession: true,
           nativeFetch: nativeFetchCap,
           httpImport: nativeFetchCap,
