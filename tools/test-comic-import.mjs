@@ -67,7 +67,7 @@ function harness() {
       if (options.url.endsWith("/probe.jpg")) { h.files.set("internal://files/_icf_probe", jpeg("probe")); return { statusCode: 200, data: "internal://files/_icf_probe" }; }
       if (h.task && options.url.endsWith("/control/tasks/" + h.task.taskId)) return { statusCode: 200, data: h.task };
       if (options.url.endsWith("/config")) return { statusCode: 200, data: { LocalUpload: {
-        apiUrl: "http://host:1234", detailPath: "/book/<id>", photoPath: "/pages/<id>/<chapter>" } } };
+        apiUrl: "http://host:1234", type: "local", detailPath: "/book/<id>", photoPath: "/pages/<id>/<chapter>" } } };
       if (options.url.endsWith("/book/snapshot")) return { statusCode: 200, data: {
         item_id: "snapshot", name: h.task.name, total_chapters: h.task.totalChapters || 1,
         page_count: h.task.chapters.reduce((n, c) => n + c.pageCount, 0), cover: "" } };
@@ -101,7 +101,7 @@ function harness() {
     comicCoverUri, scanComicStorage, comicContentIdentity, readHistory, updateJsonFile, HISTORY_URI };
     global.$api = { buildPhotoUrl, getHttpStatus, isHttpSuccess, FETCH_ERROR, getCurrentSource };
     global.$img = { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl };
-    global.$imageFile = { isValidImageFile, deleteImageTemp };
+    global.$imageFile = { isValidImageFile, deleteImageTemp, imageKind };
     global.$gateway = { getDownloadContext, requestDownload, pageSaved, commitDownload, finishDownload };
     global.$comicImport = { beginComicImport, commitComicImport, abortComicImport };`, context);
   h.context = context; h.file = file; h.global = global;

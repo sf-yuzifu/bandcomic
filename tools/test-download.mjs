@@ -115,7 +115,7 @@ function harness({ cancellable = false, bin = false } = {}) {
   vm.runInContext(storageSource.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "") +
     "\nglobalThis.storage = { updateComicMeta, isAlreadyExistsError, readComics, sanitizeFolderName, acquireComicMutation };", storageContext);
   const appGlobal = {
-    API_SETTING: { using: "source", source: { apiUrl: "https://source.test", photoPath: "/photo/<id>/<chapter>" } },
+    API_SETTING: { using: "source", source: { apiUrl: "https://source.test", lvgl: true, photoPath: "/photo/<id>/<chapter>" } },
     APP_SETTING: { imageSize: "480", imageQuality: "50", imagePreTranscode: bin, imageUsePng: bin },
     // 夹具里的 `.bin` 是 v8（4 字节头）；模拟“v8 设备 + 新版插件”，与 app.ux 的能力位一致。
     DEVICE_LVGL_MAJOR: 8,
@@ -142,9 +142,9 @@ function harness({ cancellable = false, bin = false } = {}) {
   vm.runInContext(apiSource.replace(/^import .*;\r?\n/gm, "").replace(/^export \{[^\n]*\n/gm, "")
     .replace(/^export /gm, "") + "\nglobal.$api.buildPhotoUrl = buildPhotoUrl; global.$api.getSourceContext = getSourceContext;", imageContext);
   vm.runInContext(imageSource.replace(/^export /gm, "") +
-    "\nglobal.$img = { addUrlParam, addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl };", imageContext);
+    "\nglobal.$img = { addUrlParam, addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl, supportsLvglSource };", imageContext);
   vm.runInContext(imageFileSource.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "") +
-    "\nglobal.$imageFile = { isValidImageFile, deleteImageTemp };", imageContext);
+    "\nglobal.$imageFile = { isValidImageFile, deleteImageTemp, imageKind };", imageContext);
   const context = vm.createContext({
     global: appGlobal, console: quiet, file, Promise,
     router: { replace: (route) => routes.push(route), back: () => routes.push({ back: true }) },
@@ -237,7 +237,7 @@ test("P1-43 target ownership blocks deletion until an exited download's native m
 test("HTTP task uses download page and preserves sparse chapter metadata before reporting completion", async () => {
   const h = harness();
   const ctx = { localId: "local_task_test", endpoint: "http://host:1234", totalPages: 1,
-    source: { apiUrl: "http://host:1234", photoPath: "/chapters/<id>/<chapter>" },
+    source: { apiUrl: "http://host:1234", type: "local", photoPath: "/chapters/<id>/<chapter>" },
     detail: { name: "Imported", page_count: 1, total_chapters: 5, cover: "" },
     task: { comicId: "book_test", name: "Imported", chapters: [{ chapterNum: 5, pageCount: 1 }], imageProfile: {} } };
   const results = [];
@@ -271,7 +271,7 @@ test(`HTTP download page uses standard source and shared move path for cover and
   const h = harness();
   const endpoint = "http://host:1234";
   const ctx = { taskId: "task_cover", localId: "local_task_cover", endpoint, totalPages: 4,
-    source: { apiUrl: endpoint, photoPath: "/custom/<id>/list/<chapter>" },
+    source: { apiUrl: endpoint, type: "local", photoPath: "/custom/<id>/list/<chapter>" },
     detail: { name: "Cover test", page_count: 4, total_chapters: 1, cover: endpoint + "/selected/cover" },
     task: { comicId: "book_cover", name: "Wrong task name", coverUrl: endpoint + "/last-page",
       chapters: [{ chapterNum: 1, pageCount: 4 }], imageProfile: { width: 360, quality: 60, ifPng: usePng, ifLvgl: useBin } } };
@@ -2372,6 +2372,40 @@ test("update: retryCheck dynamically updates version, changelog, download URL an
 
   assert.equal(appGlobal.updatePageShowing, false, "撤回更新后 updatePageShowing 复位为 false");
   assert.equal(backCount, 1, "撤回更新后成功调用 router.back() 放行返回");
+});
+
+test("imageUrl: LVGL is only requested for local or opt-in sources", async () => {
+  const h = harness();
+  const { appendLvglSuffix, supportsLvglSource } = h.global.$img;
+  assert.equal(supportsLvglSource({ type: "local" }), true);
+  assert.equal(supportsLvglSource({ lvgl: true }), true);
+  assert.equal(supportsLvglSource({ supportsLvgl: true }), true);
+  assert.equal(supportsLvglSource({ apiUrl: "https://source.test" }), false);
+  assert.equal(supportsLvglSource(null), false);
+
+  const local = appendLvglSuffix("http://host/1", "p", true, { type: "local" });
+  assert.ok(local.includes("ifLVGL=1") && local.includes("lvgl=") && local.endsWith("#/p.bin"));
+  const optIn = appendLvglSuffix("http://host/1", "p", true, { lvgl: true });
+  assert.ok(optIn.includes("ifLVGL=1") && optIn.endsWith("#/p.bin"));
+  const online = appendLvglSuffix("http://host/1", "p", true, { apiUrl: "https://source.test" });
+  assert.ok(!online.includes("ifLVGL") && online.endsWith("#/p"));
+  const disabled = appendLvglSuffix("http://host/1", "p", false, { type: "local" });
+  assert.ok(!disabled.includes("ifLVGL") && disabled.endsWith("#/p"));
+});
+
+test("imageFile: imageKind identifies actual bytes for download naming", async () => {
+  const h = harness();
+  h.files.set("internal://cache/kind.jpg", Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]));
+  h.files.set("internal://cache/kind.png", imageBytes("PNG"));
+  h.files.set("internal://cache/kind8.bin", imageBytes("LVGL8", true));
+  const v9 = Buffer.alloc(12 + 1024 + 4 * 4);
+  v9[0] = 0x19; v9[1] = 10; v9.writeUInt16LE(4, 4); v9.writeUInt16LE(4, 6); v9.writeUInt16LE(4, 8);
+  h.files.set("internal://cache/kind9.bin", v9);
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind.jpg"), "jpeg");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind.png"), "png");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind8.bin"), "lvgl8");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind9.bin"), "lvgl9");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/missing"), "");
 });
 
 

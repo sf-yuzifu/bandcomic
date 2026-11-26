@@ -847,7 +847,9 @@ export default {
 
     imageUrl = appendLvglSuffix(
       imageUrl,
-      `${this._sourceContext.key}_${this.id}_ch${this.chapter}_p${page}`
+      `${this._sourceContext.key}_${this.id}_ch${this.chapter}_p${page}`,
+      global.APP_SETTING.imagePreTranscode,
+      this._sourceContext && this._sourceContext.source
     );
 
     apiFetch({
@@ -901,7 +903,12 @@ export default {
         parseInt(global.APP_SETTING.imageSize, 10) || 480,
         parseInt(global.APP_SETTING.imageQuality, 10) || 50
       );
-      url = appendLvglSuffix(url, `${this._sourceContext.key}_${this.id}_ch${chapter}_p${p}`);
+      url = appendLvglSuffix(
+        url,
+        `${this._sourceContext.key}_${this.id}_ch${chapter}_p${p}`,
+        global.APP_SETTING.imagePreTranscode,
+        this._sourceContext && this._sourceContext.source
+      );
       const token = {};
       PreloadInflight[p] = token;
       apiFetch({

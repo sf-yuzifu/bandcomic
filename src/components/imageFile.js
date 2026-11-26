@@ -87,6 +87,47 @@ export function isImageHeader(bytes, length, allowLvgl, lvglMajor) {
   return deviceLvglMajor(lvglMajor) >= 9 ? isLvgl9Bin(bytes, length) : isLvgl8Bin(bytes, length);
 }
 
+// 读取实际文件头判断格式，供下载落盘和阅读页决定扩展名/LVGL 版本。
+// 返回 "lvgl8" / "lvgl9" / "jpeg" / "png" / "gif" / "webp" / "bmp"，无法识别时返回空串。
+export function imageKind(uri) {
+  return new Promise((resolve) => {
+    file.get({
+      uri: uri,
+      success: (info) => {
+        if (info.type === "dir" || !Number.isInteger(info.length) || info.length < 4) {
+          resolve("");
+          return;
+        }
+        file.readArrayBuffer({
+          uri: uri,
+          position: 0,
+          length: Math.min(HEADER_BYTES, info.length),
+          success: (data) => {
+            const buffer = data && data.buffer;
+            const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : buffer;
+            resolve(kindOf(bytes, info.length));
+          },
+          fail: () => resolve(""),
+        });
+      },
+      fail: () => resolve(""),
+    });
+  });
+}
+
+function kindOf(bytes, length) {
+  if (!bytes || bytes.length < 4 || length < 4) return "";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  if (bytes.length >= 24 && bytes[0] === 0x89 && matches(bytes, 1, "PNG\r\n\x1a\n") &&
+      matches(bytes, 12, "IHDR")) return "png";
+  if (bytes.length >= 10 && (matches(bytes, 0, "GIF87a") || matches(bytes, 0, "GIF89a"))) return "gif";
+  if (matches(bytes, 0, "RIFF") && matches(bytes, 8, "WEBP")) return "webp";
+  if (bytes.length >= 26 && matches(bytes, 0, "BM")) return "bmp";
+  if (isLvgl9Bin(bytes, length)) return "lvgl9";
+  if (isLvgl8Bin(bytes, length)) return "lvgl8";
+  return "";
+}
+
 export function isValidImageFile(uri, allowLvgl, isCurrent, lvglMajor) {
   return new Promise((resolve, reject) => {
     const active = () => !isCurrent || isCurrent();

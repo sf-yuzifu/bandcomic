@@ -56,9 +56,21 @@ export function shouldUseLvgl(preTranscode = global.APP_SETTING.imagePreTranscod
   return !!preTranscode && !pluginBlocksLvgl();
 }
 
-export function appendLvglSuffix(url, suffix, preTranscode = global.APP_SETTING.imagePreTranscode) {
+// 只有显式声明支持 LVGL 的源才请求预解码：本地导入源（type=local）或声明
+// `lvgl: true` 的自定义源。普通在线源会忽略 ifLVGL，却可能把 JPEG/PNG 存成 `.bin`，
+// 部分固件按扩展名解码时直接黑屏（issue #29）。
+export function supportsLvglSource(source) {
+  return !!source && (source.type === "local" || source.lvgl === true || source.supportsLvgl === true);
+}
+
+export function appendLvglSuffix(
+  url,
+  suffix,
+  preTranscode = global.APP_SETTING.imagePreTranscode,
+  source
+) {
   let result = url;
-  const useLvgl = shouldUseLvgl(preTranscode);
+  const useLvgl = shouldUseLvgl(preTranscode) && (!source || supportsLvglSource(source));
   if (useLvgl) {
     result = addUrlParam(result, "ifLVGL", 1);
     result = addUrlParam(result, "lvgl", global.DEVICE_LVGL_MAJOR || 9);

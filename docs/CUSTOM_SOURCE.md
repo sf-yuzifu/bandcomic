@@ -281,6 +281,10 @@ ifPNG=1
 ifLVGL=1
 ```
 
+> 只有源配置声明了 `lvgl: true`（本地导入源为 `type: "local"`）时才会追加 `ifLVGL`。
+> 未声明的源不会收到该参数，避免忽略 `ifLVGL` 的普通源把 JPEG/PNG 存成 `.bin` 后黑屏。
+> 声明支持时必须按 `lvgl=<8|9>` 参数返回对应版本的 `.bin` 头；v8 与 v9 不兼容。
+
 URL 末尾还会追加 fragment，用于客户端临时文件命名。普通 JPEG/PNG 不要求扩展名，只有 LVGL 临时文件强制 `.bin`：
 
 ```text
@@ -372,11 +376,13 @@ PNG 推荐处理方式：
 
 ### 9.3 返回 LVGL 预解码二进制
 
-当 `ifLVGL=1` 时，建议优先于 `ifPNG` 返回 LVGL 二进制：
+当源声明 `lvgl: true` 且请求带 `ifLVGL=1` 时，建议优先于 `ifPNG` 返回 LVGL 二进制：
 
 ```http
 Content-Type: application/octet-stream
 ```
+
+同时必须读取 `lvgl=<8|9>` 参数并返回对应版本的头部：v8 为 4 字节头，v9 为 12 字节头（`0x19 0x0A` 开头）。客户端会按设备能力校验，版本不匹配时会回退为普通图片或报错。
 
 推荐优先级：
 

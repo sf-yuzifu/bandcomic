@@ -1205,12 +1205,25 @@ export default {
       const valid = await this.validateImageFile(tempUri, allowLvgl, state);
       this.checkDownloadActive(state);
       if (!valid) throw this.$t("error.invalidResponse");
+      // 源忽略 ifLVGL 返回 JPEG/PNG 时，落盘不要保留 `.bin`：
+      // 部分固件会按扩展名选择解码器，把普通图片存成 .bin 会直接黑屏。
+      let destination = fileUri;
+      if (
+        allowLvgl &&
+        destination.endsWith(".bin") &&
+        global.$imageFile &&
+        typeof global.$imageFile.imageKind === "function"
+      ) {
+        const kind = await global.$imageFile.imageKind(tempUri);
+        this.checkDownloadActive(state);
+        if (kind && kind !== "lvgl8" && kind !== "lvgl9") destination = destination.slice(0, -4);
+      }
       await this.downloadOperation((resolve, reject) => {
         moving = true;
         try {
           this.comicFile("move", {
             srcUri: tempUri,
-            dstUri: fileUri,
+            dstUri: destination,
             success: () => { moving = false; release(); resolve(); },
             fail: (data, code) => {
               moving = false;
@@ -1243,7 +1256,9 @@ export default {
       settings
     );
     const fileUri = `${folderUri}/${page}${preTranscode ? ".bin" : ""}`;
-    const exists = await this.hasValidExistingImage(fileUri, preTranscode, state);
+    // 预解码任务若曾因源忽略 ifLVGL 而落盘为普通图片（无 .bin），也视为已完成。
+    const exists = await this.hasValidExistingImage(fileUri, preTranscode, state) ||
+      (preTranscode && await this.hasValidExistingImage(`${folderUri}/${page}`, false, state));
     this.checkDownloadActive(state);
     if (exists) {
       if (state.gateway) global.$gateway.pageSaved(state.gateway, this.chapter, page);
@@ -1258,7 +1273,8 @@ export default {
           url: appendLvglSuffix(
             imageUrl,
             downloadTempName("page"),
-            preTranscode
+            preTranscode,
+            state.source
           ),
           responseType: "file",
         },
