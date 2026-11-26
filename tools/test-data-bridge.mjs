@@ -931,6 +931,39 @@ test("P1-46: handshake negotiates importResultProtocol: 1 and import completion 
   assert.equal(h.sent[0].status, "unknown");
 });
 
+test("handshake waits for device info before advertising native HTTP capabilities", async () => {
+  const h = harness();
+  let release;
+  h.global.deviceInfoReady = new Promise((resolve) => { release = resolve; });
+  h.global.deviceInfoSettled = false;
+  h.native = false;
+  h.handshake();
+  await tick();
+  assert.equal(h.sent.filter((f) => f.type === "hs_pong").length, 0,
+    "must not answer before device info settles");
+  h.global.deviceInfoSettled = true;
+  release();
+  await tick();
+  const pong = h.sent.find((f) => f.type === "hs_pong");
+  assert.ok(pong, "must answer after device info settles");
+  assert.equal(pong.caps.nativeFetch, false);
+  assert.equal(pong.caps.httpImport, false);
+  assert.equal(pong.caps.httpDataSync, 0);
+});
+
+test("handshake answers after the device-info fallback timeout", async () => {
+  const h = harness();
+  h.global.deviceInfoReady = new Promise(() => {});
+  h.global.deviceInfoSettled = false;
+  h.handshake();
+  await tick();
+  assert.equal(h.sent.filter((f) => f.type === "hs_pong").length, 0);
+  await h.advance(1500);
+  const pong = h.sent.find((f) => f.type === "hs_pong");
+  assert.ok(pong, "device API failure must not block the handshake");
+  assert.equal(pong.session, "handshake");
+});
+
 test("P1-46: partial file failure and index failure report accurate error and failed files", async () => {
   const h = harness();
   // 1. Partial file failure

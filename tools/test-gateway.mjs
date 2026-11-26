@@ -267,6 +267,29 @@ test("gatewayFetch: rejects immediately when device lacks native fetch", async (
   );
 });
 
+test("gatewayFetch: device-level capability blocks native fetch even with @system.fetch", async () => {
+  const { context } = createGatewaySandbox({ hasNativeFetch: true });
+  assert.equal(context.isNativeFetchSupported(), true);
+
+  context.global.isXiaomiSmartBand10Pro = () => true;
+  assert.equal(context.isNativeFetchSupported(), false);
+  await assert.rejects(
+    () => context.gatewayFetch({ url: "http://127.0.0.1:51963/control/health" }),
+    /does not support native fetch/
+  );
+
+  context.global.isXiaomiSmartBand10Pro = () => false;
+  context.global.isBridgeOnlyDevice = () => true;
+  assert.equal(context.isNativeFetchSupported(), false);
+
+  context.global.isBridgeOnlyDevice = () => false;
+  context.global.NATIVE_FETCH_SUPPORTED = false;
+  assert.equal(context.isNativeFetchSupported(), false);
+
+  context.global.NATIVE_FETCH_SUPPORTED = true;
+  assert.equal(context.isNativeFetchSupported(), true);
+});
+
 test("gatewayFetch: text fetch resolves on 200 with code and statusCode", async () => {
   const { context } = createGatewaySandbox({
     hasNativeFetch: true,

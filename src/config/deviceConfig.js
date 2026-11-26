@@ -25,11 +25,16 @@ const UNSUPPORTED_PRODUCTS = [
   "Redmi Watch 4",
 ];
 
+// 仅能通过 AstroBox 网桥联网的机型（快应用自带 @system.fetch 也不可用）。
+export function isBridgeOnlyProduct(product) {
+  return BRIDGE_ONLY_PRODUCTS.indexOf(product) !== -1;
+}
+
 // ok=完全适配 | needBridge=需网桥 | unsupported=明确不支持
 // notRecommended=跑道屏未列适配（强警示）| unknown=其他未列型号（弱警告）
 export function getDeviceSupportLevel(product, screenShape) {
   if (FULL_SUPPORT_PRODUCTS.indexOf(product) !== -1) return "ok";
-  if (BRIDGE_ONLY_PRODUCTS.indexOf(product) !== -1) return "needBridge";
+  if (isBridgeOnlyProduct(product)) return "needBridge";
   if (UNSUPPORTED_PRODUCTS.indexOf(product) !== -1) return "unsupported";
   if (screenShape === "pill-shaped") return "notRecommended";
   return "unknown";

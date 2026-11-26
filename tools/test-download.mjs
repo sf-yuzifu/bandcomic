@@ -117,6 +117,10 @@ function harness({ cancellable = false, bin = false } = {}) {
   const appGlobal = {
     API_SETTING: { using: "source", source: { apiUrl: "https://source.test", photoPath: "/photo/<id>/<chapter>" } },
     APP_SETTING: { imageSize: "480", imageQuality: "50", imagePreTranscode: bin, imageUsePng: bin },
+    // 夹具里的 `.bin` 是 v8（4 字节头）；模拟“v8 设备 + 新版插件”，与 app.ux 的能力位一致。
+    DEVICE_LVGL_MAJOR: 8,
+    PLUGIN_CONNECTED: true,
+    PLUGIN_LVGL_MAJOR: 9,
     getTime: () => "12:00",
     $storage: storageContext.storage,
     $api: {
@@ -138,7 +142,7 @@ function harness({ cancellable = false, bin = false } = {}) {
   vm.runInContext(apiSource.replace(/^import .*;\r?\n/gm, "").replace(/^export \{[^\n]*\n/gm, "")
     .replace(/^export /gm, "") + "\nglobal.$api.buildPhotoUrl = buildPhotoUrl; global.$api.getSourceContext = getSourceContext;", imageContext);
   vm.runInContext(imageSource.replace(/^export /gm, "") +
-    "\nglobal.$img = { addUrlParam, addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix };", imageContext);
+    "\nglobal.$img = { addUrlParam, addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl };", imageContext);
   vm.runInContext(imageFileSource.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "") +
     "\nglobal.$imageFile = { isValidImageFile, deleteImageTemp };", imageContext);
   const context = vm.createContext({
@@ -894,7 +898,7 @@ test("photo: local serial reading resolves images for special-character chapter 
   };
 
   const appGlobal = {
-    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u },
+    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u, shouldUseLvgl: (preTranscode) => !!preTranscode },
     $route: {},
     $storage: {
       readHistory: () => Promise.resolve([]),
@@ -960,7 +964,7 @@ test("photo: sparse download, supplemental previous chapters, and history resume
 
   let savedHistory = [];
   const appGlobal = {
-    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u },
+    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u, shouldUseLvgl: (preTranscode) => !!preTranscode },
     $route: {},
     $storage: {
       readHistory: () => Promise.resolve(savedHistory),
@@ -1045,7 +1049,7 @@ test("photo: chapter deletion fallback and legacy index-based history compatibil
 
   let savedHistory = [];
   const appGlobal = {
-    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u },
+    $img: { addImageParams: (u) => u, appendLvglSuffix: (u) => u, shouldUseLvgl: (preTranscode) => !!preTranscode },
     $route: {},
     $storage: {
       readHistory: () => Promise.resolve(savedHistory),
@@ -2017,6 +2021,7 @@ test("photo: first successful image display creates history snapshot and writes 
     $img: {
       addImageParams: (url) => url,
       appendLvglSuffix: (url) => url,
+      shouldUseLvgl: (preTranscode) => !!preTranscode,
     },
     $route: {
       parseParam: (p) => p,

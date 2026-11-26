@@ -1595,18 +1595,23 @@ export function createDataBridge(interConnect) {
     } catch (error) { release(); options.fail(error, 300); }
   }
 
-  // 握手应答：新会话建立时清理残缺的导入状态，并回传快应用设置
-  // 顺带交换能力：存下插件 caps（syncWindow 决定方向 B 走滑窗还是旧停等），
-  // 并在 hs_pong 里声明本端导入接收窗口（importWindow）
-  function handleHandshakePing(parsed) {
-    cancelCurrentImport("新握手会话建立");
-    // 新会话打断可能在途的滑窗同步：旧会话帧序号对新 frontier 无意义
-    stopSync();
-    _pluginCaps = parsed && parsed.caps && typeof parsed.caps === "object" ? parsed.caps : null;
-    // 记录插件能力：旧插件没有 lvgl 字段，v9 设备上必须退回普通图片。
-    global.PLUGIN_CONNECTED = true;
-    global.PLUGIN_LVGL_MAJOR = Number(_pluginCaps && _pluginCaps.lvgl) || 0;
-    deviceDeletes.beginSession(parsed.session);
+  // 设备信息就绪门控：冷启动握手可能早于 device.getInfo 回调，
+  // 此时 nativeFetch/httpImport 还不能可靠判定（10 Pro 会被误判为支持）。
+  function deviceInfoSettled() {
+    return typeof global === "undefined" || global.deviceInfoSettled !== false;
+  }
+
+  function waitDeviceInfo() {
+    const ready = typeof global !== "undefined" && global.deviceInfoReady;
+    if (!ready || typeof ready.then !== "function") return Promise.resolve();
+    // 兜底超时：app.ux 自身有 1s 兜底，这里略长，确保先拿到它的判定结果。
+    return Promise.race([
+      ready.then(function () {}, function () {}),
+      new Promise(function (resolve) { setTimeout(resolve, 1500); }),
+    ]);
+  }
+
+  function replyHandshakePing(parsed) {
     const nativeFetchCap =
       typeof isNativeFetchSupported === "function" ? isNativeFetchSupported() : false;
     interConnect.send({
@@ -1631,6 +1636,27 @@ export function createDataBridge(interConnect) {
       success: function () {},
       fail: function () {},
     });
+  }
+
+  // 握手应答：新会话建立时清理残缺的导入状态，并回传快应用设置
+  // 顺带交换能力：存下插件 caps（syncWindow 决定方向 B 走滑窗还是旧停等），
+  // 并在 hs_pong 里声明本端导入接收窗口（importWindow）
+  function handleHandshakePing(parsed) {
+    cancelCurrentImport("新握手会话建立");
+    // 新会话打断可能在途的滑窗同步：旧会话帧序号对新 frontier 无意义
+    stopSync();
+    _pluginCaps = parsed && parsed.caps && typeof parsed.caps === "object" ? parsed.caps : null;
+    // 记录插件能力：旧插件没有 lvgl 字段，v9 设备上必须退回普通图片。
+    global.PLUGIN_CONNECTED = true;
+    global.PLUGIN_LVGL_MAJOR = Number(_pluginCaps && _pluginCaps.lvgl) || 0;
+    deviceDeletes.beginSession(parsed.session);
+    if (deviceInfoSettled()) {
+      replyHandshakePing(parsed);
+      return;
+    }
+    // 冷启动握手可能早于 device.getInfo 回调：先答复会把 10 Pro 误判为支持本地 HTTP，
+    // 导致插件走本地服务器通道并失败。这里等型号就绪（最多 1.5s）再声明能力。
+    waitDeviceInfo().then(function () { replyHandshakePing(parsed); });
   }
 
   function handleImportComicQuery(parsed) {

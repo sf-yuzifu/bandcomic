@@ -53,6 +53,8 @@ function harness() {
     writeArrayBuffer(o) { dispatch("writeArrayBuffer", o, () => { h.files.set(o.uri, Buffer.from(o.buffer)); o.success(); }); },
   };
   const global = { APP_SETTING: {}, API_SETTING: { using: "Test" }, getTime: () => "12:00",
+    // 夹具 `.bin` 为 v8（4 字节头）；模拟 v8 设备 + 新版插件，与真实能力位一致。
+    DEVICE_LVGL_MAJOR: 8, PLUGIN_CONNECTED: true, PLUGIN_LVGL_MAJOR: 9,
     $route: { parseParam: (v) => typeof v === "string" ? JSON.parse(v) : v } };
   const quiet = { debug() {}, warn() {}, error() {} };
   const context = vm.createContext({ file, global, console: quiet, Promise, ArrayBuffer, Uint8Array, URL,
@@ -98,7 +100,7 @@ function harness() {
   vm.runInContext(`global.$storage = { updateComicMeta, readComics, isAlreadyExistsError, sanitizeFolderName, acquireComicMutation,
     comicCoverUri, scanComicStorage, comicContentIdentity, readHistory, updateJsonFile, HISTORY_URI };
     global.$api = { buildPhotoUrl, getHttpStatus, isHttpSuccess, FETCH_ERROR, getCurrentSource };
-    global.$img = { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix };
+    global.$img = { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl };
     global.$imageFile = { isValidImageFile, deleteImageTemp };
     global.$gateway = { getDownloadContext, requestDownload, pageSaved, commitDownload, finishDownload };
     global.$comicImport = { beginComicImport, commitComicImport, abortComicImport };`, context);
@@ -293,6 +295,7 @@ test("real offline chapter mapping and photo reader follow selected versions and
     _photoReadGeneration: 1, _photoImageSeq: 0, destroyed: false, $t: (key) => key,
   });
   page.initData({ chapterNum: 5, page: 50 });
+  await tick(); // `.bin` 版本校验是异步的（v8/v9 头区分）
   assert.equal(page.chapter, 2); assert.equal(page.page, 1);
   assert.equal(page.images, h.context.comicChapterUri(book, book.chapters[1]) + "/1.bin");
   const tx = await h.context.beginComicImport(plan([5], { chapters: [{ chapterNum: 5, title: "更新章", pageCount: 1 }] }));

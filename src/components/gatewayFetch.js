@@ -22,12 +22,23 @@ function deleteTempFile(uri) {
 }
 
 export function isNativeFetchSupported() {
-  return !!(systemFetch && typeof systemFetch.fetch === "function");
+  if (!(systemFetch && typeof systemFetch.fetch === "function")) return false;
+  // 部分机型（如小米手环 10 Pro）自带 @system.fetch，但无法访问宿主回环/局域网地址，
+  // 本地 HTTP 与 AstroBox 互联通道会冲突，这类机型只能走网桥/互联。
+  if (typeof global !== "undefined") {
+    if (global.NATIVE_FETCH_SUPPORTED === false) return false;
+    try {
+      if (typeof global.isBridgeOnlyDevice === "function" && global.isBridgeOnlyDevice()) return false;
+      if (typeof global.isXiaomiSmartBand10Pro === "function" && global.isXiaomiSmartBand10Pro()) return false;
+    } catch (e) {}
+  }
+  return true;
 }
 
 /**
  * 专为本地网关/HTTP漫画源设计的原生 fetch。
- * 纯粹直接调用 @system.fetch，完全不受 preferBridge 或网桥分流规则影响。
+ * 不受 preferBridge 手动开关影响；但设备级（如 10 Pro）不支持时直接拒绝，
+ * 由调用方回退互联通道，避免本地 HTTP 与互联消息流互相干扰。
  *
  * @param {Object} params
  * @param {string} params.url
