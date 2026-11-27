@@ -11,6 +11,14 @@ const jpeg = (label) => Buffer.concat([Buffer.from([255, 216, 255, 224]), Buffer
 function lvgl(label) {
   const bytes = Buffer.alloc(1028 + 16); bytes.writeUInt32LE(10 | (4 << 10) | (4 << 21)); bytes.write(label, 1028); return bytes;
 }
+function lvglRle() {
+  const width = 16, height = 16;
+  const bytes = Buffer.alloc(13);
+  bytes.writeUInt32LE(10 | (width << 10) | (height << 21), 0);
+  bytes.writeUInt32LE(0x5aa521e0, 4);
+  bytes.writeUInt32LE(((1024 + width * height) / 16) << 8 | 1, 8);
+  return bytes;
+}
 
 function harness() {
   const h = { files: new Map(), dirs: new Set(), calls: [], pending: [], sent: [], routes: [], requests: [], fault: null, hold: null };
@@ -303,6 +311,30 @@ test("real offline chapter mapping and photo reader follow selected versions and
   page.onShow(); await tick();
   const updated = h.books()[0];
   assert.equal(page.images, h.context.comicChapterUri(updated, updated.chapters[1]) + "/1");
+});
+
+test("photo: local reader falls back to .rle for v8 pages", async () => {
+  const h = harness();
+  const tx = await h.context.beginComicImport(plan([1], {
+    chapters: [{ chapterNum: 1, title: "第1章", pageCount: 1 }] }));
+  h.stage(tx, "rle page");
+  for (const [uri] of [...h.files]) {
+    if (uri.endsWith("/1")) { h.files.delete(uri); h.files.set(uri + ".rle", lvglRle()); }
+  }
+  await h.context.commitComicImport(tx, false);
+  const book = h.books()[0];
+  const photoContext = vm.createContext({ global: h.global, file: h.file, console: { debug() {} }, prompt: { showToast() {} } });
+  vm.runInContext(read("pages/photo/photo.ux").match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/^import .*;\r?\n/gm, "").replace("export default ", "globalThis.photo = "), photoContext);
+  const page = Object.assign({}, photoContext.photo, JSON.parse(JSON.stringify(photoContext.photo.private)), {
+    id: book.id, local: true, is_serial: true,
+    downloadChapter: [[book.chapters[0].name, book.chapters[0].page_count, book.chapters[0].num, book.chapters[0].storageId]],
+    chapter: 1, page: 1,
+    _photoReadGeneration: 1, _photoImageSeq: 0, destroyed: false, $t: (key) => key,
+  });
+  page.initData({ chapterNum: 1, page: 1 });
+  await tick(); await tick();
+  assert.equal(page.images, h.context.comicChapterUri(book, book.chapters[0]) + "/1.rle");
 });
 
 test("QAIC rejects unsafe paths before ACK and a failed replacement keeps old content", async () => {
