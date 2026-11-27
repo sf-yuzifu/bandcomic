@@ -38,8 +38,15 @@ function isLvgl9Bin(bytes, length) {
   if (bytes.length < 12 || bytes[0] !== 0x19 || bytes[1] !== 10) return false;
   const flags = u16(bytes, 2), width = u16(bytes, 4), height = u16(bytes, 6);
   const stride = u16(bytes, 8);
-  if (width === 0 || height === 0 || u16(bytes, 10) !== 0) return false;
-  return (flags & 8) ? length > 12 : stride >= width && length >= 12 + stride * height;
+  if (width === 0 || height === 0 || stride < width || u16(bytes, 10) !== 0) return false;
+  const rawLength = 1024 + stride * height;
+  if (flags & 8) {
+    // v9 RLE：12 字节压缩头（method、compressed_size、decompressed_size）+ RLE 流。
+    if (length < 24) return false;
+    const method = u32(bytes, 12), compressed = u32(bytes, 16), decompressed = u32(bytes, 20);
+    return method === 1 && compressed === length - 24 && decompressed === rawLength;
+  }
+  return flags === 0 && length === 12 + rawLength;
 }
 
 // bandcomic 各源的 LVGL 8：4 字节小端头，cf=10，256 项 BGRA 调色板。

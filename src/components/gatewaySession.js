@@ -22,6 +22,7 @@ function isSameProfile(a, b) {
     Number(a.quality || 0) === Number(b.quality || 0) &&
     !!(a.ifPng || a.ifPNG) === !!(b.ifPng || b.ifPNG) &&
     !!(a.ifLvgl || a.ifLVGL) === !!(b.ifLvgl || b.ifLVGL) &&
+    !!(a.ifRle || a.ifRLE) === !!(b.ifRle || b.ifRLE) &&
     // 旧任务没有 lvglMajor（当时固定 v8），不能和新版 v9 产物混用。
     lvglMajorOf(a) === lvglMajorOf(b)
   );
