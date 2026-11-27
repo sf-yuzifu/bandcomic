@@ -49,6 +49,20 @@ function isLvgl9Bin(bytes, length) {
   return flags === 0 && length === 12 + rawLength;
 }
 
+// 小米 LVX v8 RLE（`.rle`）：4 字节 v8 头 + magic + len/blksize + RLE 流。
+// 固件里 v8 资源的宽度都是 16 的倍数；`len_orig = 1024 + w*h`。
+const LVGL8_RLE_MAGIC = 0x5aa521e0;
+function isLvgl8Rle(bytes, length) {
+  if (bytes.length < 12 || length <= 12) return false;
+  const header = u32(bytes, 0);
+  const cf = header & 31, width = (header >>> 10) & 2047, height = header >>> 21;
+  if (cf !== 10 || width === 0 || height === 0 || width % 16 !== 0) return false;
+  if (u32(bytes, 4) !== LVGL8_RLE_MAGIC) return false;
+  const field = u32(bytes, 8);
+  if ((field & 0xff) !== 1) return false;
+  return (field >>> 8) * 16 === 1024 + width * height;
+}
+
 // bandcomic 各源的 LVGL 8：4 字节小端头，cf=10，256 项 BGRA 调色板。
 function isLvgl8Bin(bytes, length) {
   const header = u32(bytes, 0);
@@ -91,7 +105,8 @@ export function isImageHeader(bytes, length, allowLvgl, lvglMajor) {
     return length >= 26 && u32(bytes, 2) === length;
   }
   if (!allowLvgl) return false;
-  return deviceLvglMajor(lvglMajor) >= 9 ? isLvgl9Bin(bytes, length) : isLvgl8Bin(bytes, length);
+  return deviceLvglMajor(lvglMajor) >= 9 ? isLvgl9Bin(bytes, length) :
+    (isLvgl8Rle(bytes, length) || isLvgl8Bin(bytes, length));
 }
 
 // 读取实际文件头判断格式，供下载落盘和阅读页决定扩展名/LVGL 版本。
@@ -131,6 +146,7 @@ function kindOf(bytes, length) {
   if (matches(bytes, 0, "RIFF") && matches(bytes, 8, "WEBP")) return "webp";
   if (bytes.length >= 26 && matches(bytes, 0, "BM")) return "bmp";
   if (isLvgl9Bin(bytes, length)) return "lvgl9";
+  if (isLvgl8Rle(bytes, length)) return "lvgl8rle";
   if (isLvgl8Bin(bytes, length)) return "lvgl8";
   return "";
 }

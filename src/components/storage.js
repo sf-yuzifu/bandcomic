@@ -462,7 +462,7 @@ export async function scanComicStorage(comic) {
         success: resolve, fail: (data, code) => reject({ data, code }) }));
       entries = info.subFiles || [];
     } catch (error) { if (error.code !== FILE_ERROR.NOT_FOUND) throw error; }
-    const pages = entries.filter((entry) => entry.type !== "dir" && /^\d+(\.bin)?$/.test(entry.uri.split("/").pop()));
+    const pages = entries.filter((entry) => entry.type !== "dir" && /^\d+(\.(bin|rle))?$/.test(entry.uri.split("/").pop()));
     const chapterSize = pages.reduce((sum, entry) => sum + (entry.length || 0), 0);
     size += chapterSize;
     chapters.push({ ...chapter, downloaded: pages.length, size: chapterSize });

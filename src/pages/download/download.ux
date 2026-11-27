@@ -170,7 +170,7 @@ const MAX_FAILED_TOLERANCE = 3;
 
 const CHAPTER_WINDOW = 18;
 const DOWNLOAD_ABORTED = new Error("download aborted");
-const PAGE_FILE_RE = /^\d+(\.bin)?$/;
+const PAGE_FILE_RE = /^\d+(\.(bin|rle))?$/;
 let imageRequestSeq = 0;
 
 function downloadTempName(kind) {
@@ -1216,7 +1216,10 @@ export default {
       ) {
         const kind = await global.$imageFile.imageKind(tempUri);
         this.checkDownloadActive(state);
-        if (kind && kind !== "lvgl8" && kind !== "lvgl9") destination = destination.slice(0, -4);
+        const base = destination.slice(0, -4);
+        if (kind === "lvgl8rle") destination = base + ".rle";
+        else if (kind === "lvgl8" || kind === "lvgl9") destination = base + ".bin";
+        else destination = base;
       }
       await this.downloadOperation((resolve, reject) => {
         moving = true;
@@ -1256,8 +1259,9 @@ export default {
       settings
     );
     const fileUri = `${folderUri}/${page}${preTranscode ? ".bin" : ""}`;
-    // 预解码任务若曾因源忽略 ifLVGL 而落盘为普通图片（无 .bin），也视为已完成。
+    // 预解码任务可能落盘为 `.bin`（未压缩/v9 RLE）或 `.rle`（v8 LVX），两者都算完成。
     const exists = await this.hasValidExistingImage(fileUri, preTranscode, state) ||
+      (preTranscode && await this.hasValidExistingImage(`${folderUri}/${page}.rle`, preTranscode, state)) ||
       (preTranscode && await this.hasValidExistingImage(`${folderUri}/${page}`, false, state));
     this.checkDownloadActive(state);
     if (exists) {

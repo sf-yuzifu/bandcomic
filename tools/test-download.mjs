@@ -2406,14 +2406,25 @@ test("imageFile: imageKind identifies actual bytes for download naming", async (
   v9rle.writeUInt16LE(4, 4); v9rle.writeUInt16LE(4, 6); v9rle.writeUInt16LE(4, 8);
   v9rle.writeUInt32LE(1, 12); v9rle.writeUInt32LE(2, 16); v9rle.writeUInt32LE(1024 + 16, 20);
   h.files.set("internal://cache/kind9rle.bin", v9rle);
+  const v8rle = Buffer.alloc(13);
+  const v8header = 10 | (16 << 10) | (16 << 21);
+  v8rle.writeUInt32LE(v8header, 0);
+  v8rle.writeUInt32LE(0x5aa521e0, 4);
+  v8rle.writeUInt32LE(((1024 + 16 * 16) / 16) << 8 | 1, 8);
+  h.files.set("internal://cache/kind8rle.rle", v8rle);
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind.jpg"), "jpeg");
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind.png"), "png");
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind8.bin"), "lvgl8");
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind9.bin"), "lvgl9");
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind9rle.bin"), "lvgl9");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/kind8rle.rle"), "lvgl8rle");
   assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind9rle.bin", true, () => true, 9), true);
+  assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind8rle.rle", true, () => true, 8), true);
+  assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind8rle.rle", true, () => true, 9), false);
   h.files.get("internal://cache/kind9rle.bin").writeUInt32LE(3, 16);
   assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind9rle.bin", true, () => true, 9), false);
+  h.files.get("internal://cache/kind8rle.rle").writeUInt32LE(0, 4);
+  assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind8rle.rle", true, () => true, 8), false);
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/missing"), "");
 });
 

@@ -14,7 +14,7 @@ export function legacyComicImportPlan(header) {
   chapters.forEach((c) => {
     if (!Array.isArray(c.files) || c.files.length !== c.pageCount ||
         new Set(c.files.map((f) => String(f).split(".")[0])).size !== c.pageCount ||
-        c.files.some((f) => typeof f !== "string" || !/^\d+(\.bin)?$/.test(f) || +f.split(".")[0] < 1 || +f.split(".")[0] > c.pageCount) ||
+        c.files.some((f) => typeof f !== "string" || !/^\d+(\.(bin|rle))?$/.test(f) || +f.split(".")[0] < 1 || +f.split(".")[0] > c.pageCount) ||
         (isSerial && c.name !== c.chapterNum + "　" + sanitizeFolderName(c.title.trim() || "第" + c.chapterNum + "章"))) {
       throw new Error("章节目录或页文件清单无效");
     }
@@ -104,7 +104,7 @@ async function validateVersion(tx, chapters, coverSaved) {
     const prefix = "internal://files/" + tx.stageId + (tx.plan.isSerial ? "/" + chapter.num + "　" + chapter.name : "");
     for (let page = 1; page <= chapter.page_count; page++) {
       let valid = false;
-      for (const suffix of [".bin", ""]) {
+      for (const suffix of [".rle", ".bin", ""]) {
         try {
           if (await isValidImageFile(prefix + "/" + page + suffix, true, () => !tx.cancelled)) { valid = true; break; }
         } catch (error) { if (error.code !== FILE_ERROR.NOT_FOUND) throw error; }

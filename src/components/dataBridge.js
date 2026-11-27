@@ -1623,6 +1623,8 @@ export function createDataBridge(interConnect) {
           importWindow: IMPORT_WINDOW,
           // .bin 头版本能力：未知/缺省由插件按 v9 处理；旧版快应用不发此字段。
           lvgl: global.DEVICE_LVGL_MAJOR || 9,
+          // 新版能校验/落盘 RLE（v9 `.bin` 与 v8 LVX `.rle`）；旧版插件据此保持未压缩。
+          rle: 1,
           syncSession: true,
           nativeFetch: nativeFetchCap,
           httpImport: nativeFetchCap,

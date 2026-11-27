@@ -938,6 +938,8 @@ function getTempUri(url) {
   const fragment = url.split("#")[1] || "";
   if (/\.bin$/i.test(fragment)) {
     ext = ".bin";
+  } else if (/\.rle$/i.test(fragment)) {
+    ext = ".rle";
   }
   return "internal://files/_icf_" + Math.abs(hash) + "_" + Date.now() + "_" + _tempId + ext;
 }
