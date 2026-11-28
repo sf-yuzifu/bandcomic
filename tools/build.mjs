@@ -6,6 +6,24 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { rootDir, parseBuildOptions, loadBuildConfig } from "./build-config.mjs";
 
+function gitOutput(args) {
+  const result = spawnSync(process.platform === "win32" ? "git.exe" : "git", args, {
+    cwd: rootDir,
+    encoding: "utf8",
+    windowsHide: true,
+  });
+  if (result.error || result.status !== 0) return null;
+  return (result.stdout || "").trim();
+}
+
+function resolveVersionCode() {
+  const count = Number(gitOutput(["rev-list", "--count", "HEAD"]));
+  if (!Number.isInteger(count) || count < 1) return null;
+  const status = gitOutput(["status", "--porcelain"]);
+  const dirty = status !== null && status.length > 0;
+  return { code: count + (dirty ? 1 : 0), count, dirty };
+}
+
 export function runBuild(command, args) {
   if (!["start", "build", "release"].includes(command)) {
     throw new Error("构建命令必须是 start、build 或 release");
@@ -40,6 +58,19 @@ export function runBuild(command, args) {
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   try {
+    // versionCode = git commit 数；工作区有未提交改动时 +1。结果永久写回 manifest。
+    const version = resolveVersionCode();
+    if (version) {
+      const manifestPath = path.join(rootDir, "src/manifest.json");
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      console.info(`版本号：versionCode=${version.code}（commit ${version.count}${version.dirty ? " + dirty 1" : ""}）`);
+      if (manifest.versionCode !== version.code) {
+        manifest.versionCode = version.code;
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
+      }
+    } else {
+      console.info("版本号：无法读取 git commit 数，沿用 manifest versionCode");
+    }
     // 仅发布构建临时压缩 i18n；任何成功/失败路径都会恢复源码。
     if (command === "release") {
       const i18nDir = path.join(rootDir, "src/i18n");
