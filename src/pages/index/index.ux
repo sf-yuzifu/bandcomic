@@ -256,6 +256,7 @@ export default {
           }
         })
         .then(() => {
+          global.settingsLoaded = true;
           global.applyDeviceRecommendedSettings();
           maybeRunStartupSourceTasks();
         });

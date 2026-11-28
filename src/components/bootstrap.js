@@ -49,6 +49,7 @@ export function bootstrapAppData() {
   return Promise.all([
     readStartupFile("settings", readSettings, {}, (settings) => {
       global.APP_SETTING = Object.assign(global.APP_SETTING, settings);
+      global.settingsLoaded = true;
       if (global.applyDeviceRecommendedSettings) {
         global.applyDeviceRecommendedSettings();
       }

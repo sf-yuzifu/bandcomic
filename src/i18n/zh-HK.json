@@ -268,7 +268,10 @@
       "clarityOk": "清晰",
       "clarityMid": "一般",
       "clarityLow": "偏模糊",
-      "preSuggest": "建議開啟"
+      "preSuggest": "建議開啟",
+      "applyRecommended": "套用推薦設定",
+      "applied": "已套用推薦設定",
+      "applyFailed": "無法取得推薦設定，請稍後重試"
     },
     "source": {
       "title": "漫畫源",

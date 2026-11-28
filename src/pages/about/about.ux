@@ -413,11 +413,16 @@ export default {
 
   onPicker2Change(value) {
     global.APP_SETTING.imageQuality = value.newValue;
+    // 用户手动改过画质/尺寸后，不再被机型推荐值覆盖
+    global.APP_SETTING.deviceSizeUserSet = true;
+    global.APP_SETTING.deviceSizeApplied = true;
     this.saveSetting();
   },
 
   onPicker3Change(value) {
     global.APP_SETTING.imageSize = value.newValue;
+    global.APP_SETTING.deviceSizeUserSet = true;
+    global.APP_SETTING.deviceSizeApplied = true;
     this.saveSetting();
   },
 

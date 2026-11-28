@@ -268,7 +268,10 @@
       "clarityOk": "Clear",
       "clarityMid": "Fair",
       "clarityLow": "Blurry",
-      "preSuggest": "Suggest on"
+      "preSuggest": "Suggest on",
+      "applyRecommended": "Apply recommended",
+      "applied": "Recommended settings applied",
+      "applyFailed": "Recommendation unavailable; try again later"
     },
     "source": {
       "title": "Comic source",

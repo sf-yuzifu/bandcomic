@@ -1,7 +1,7 @@
 <script>
 import device from "@system.device";
 import app from "@system.app";
-import { DEVICE_RESERVED_SPACE, getDeviceSupportLevel, getDeviceLvglMajor, isBridgeOnlyProduct } from "./config/deviceConfig";
+import { DEVICE_RESERVED_SPACE, getDeviceSupportLevel, getDeviceLvglMajor, isBridgeOnlyProduct, recommendedImageSettings } from "./config/deviceConfig";
 import buildConfig from "./config/buildConfig";
 import * as $storage from "./components/storage";
 import * as $api from "./components/api";
@@ -63,6 +63,8 @@ global.updateChecking = false;
 global.updatePageShowing = false;
 global.pendingUpdateInfo = null;
 global.bootSettled = false;
+// settings.json 合并完成前不按屏幕宽度覆盖用户设置；bootstrap/index 读完设置后置 true。
+global.settingsLoaded = false;
 // Per-file cold-start readiness; null means index must load data for a direct entry.
 global.bootstrapDataStatus = null;
 
@@ -116,12 +118,23 @@ global.getDeviceSupportLevel = function () {
   return getDeviceSupportLevel(deviceInfo.product, global.screenShape);
 };
 
+global.getRecommendedImageSettings = function () {
+  return recommendedImageSettings(global.screenSize && global.screenSize.width);
+};
+
 global.applyDeviceRecommendedSettings = function () {
   if (global.APP_SETTING && global.isXiaomiSmartBand10Pro()) {
     global.APP_SETTING.imageUsePng = true;
     // 10 Pro 不支持快应用原生 fetch,强制网桥连接
     global.APP_SETTING.preferBridge = true;
   }
+  if (!global.APP_SETTING || !global.settingsLoaded) return;
+  if (global.APP_SETTING.deviceSizeUserSet || global.APP_SETTING.deviceSizeApplied) return;
+  const recommended = global.getRecommendedImageSettings();
+  if (!recommended) return;
+  global.APP_SETTING.imageSize = recommended.imageSize;
+  global.APP_SETTING.imageQuality = recommended.imageQuality;
+  global.APP_SETTING.deviceSizeApplied = true;
 };
 
 if (typeof setTimeout === "function") {

@@ -72,8 +72,11 @@
             <text class="badge {{ row.badgeClass }}">{{ row.levelText }}</text>
           </div>
           <text class="card-desc" if="{{ smoothTip }}">{{ smoothTip }}</text>
-          <div class="source-actions" if="{{ smoothBadgeClass != 'ok' && !isBand10Pro }}">
-            <div class="row-action" @click="enablePreTranscode">
+          <div class="source-actions" if="{{ smoothBadgeClass != 'ok' || showRecommended }}">
+            <div class="row-action" if="{{ showRecommended }}" @click="applyRecommendedSettings">
+              <text static class="row-action-text">{{ $t("oobe.smooth.applyRecommended") }}</text>
+            </div>
+            <div class="row-action" if="{{ smoothBadgeClass != 'ok' && !isBand10Pro }}" @click="enablePreTranscode">
               <text static class="row-action-text">{{ $t("oobe.smooth.enablePre") }}</text>
             </div>
           </div>
@@ -301,6 +304,7 @@ export default {
     smoothBadgeClass: "muted",
     smoothSummary: "",
     smoothTip: "",
+    showRecommended: false,
     sourceList: [],
     optionalSourceList: [],
     sourceTesting: false,
@@ -400,6 +404,8 @@ export default {
     }
 
     const preLevel = pre || pngMode ? "ok" : sizeLevel === "ok" ? "warn" : "danger";
+    const recommended = global.getRecommendedImageSettings ? global.getRecommendedImageSettings() : null;
+    this.showRecommended = !!(recommended && String(recommended.imageSize) !== String(size));
 
     this.smoothRows = [
       {
@@ -717,6 +723,33 @@ export default {
       () => {
         if (this.destroyed) return;
         prompt.showToast({ message: this.$t("settings.saveFailed", { code: "" }), duration: 2000 });
+      }
+    );
+  },
+
+  // 按真实屏幕宽度一键应用推荐尺寸/画质，写入标记避免下次启动再覆盖
+  applyRecommendedSettings() {
+    const recommended = global.getRecommendedImageSettings ? global.getRecommendedImageSettings() : null;
+    if (!recommended) {
+      prompt.showToast({ message: this.$t("oobe.smooth.applyFailed"), duration: 2000 });
+      return;
+    }
+    global.APP_SETTING.imageSize = recommended.imageSize;
+    global.APP_SETTING.imageQuality = recommended.imageQuality;
+    global.APP_SETTING.deviceSizeApplied = true;
+    global.APP_SETTING.deviceSizeUserSet = false;
+    writeSettings(global.APP_SETTING).then(
+      () => {
+        if (this.destroyed) return;
+        this.refreshDisplay();
+        prompt.showToast({ message: this.$t("oobe.smooth.applied"), duration: 2000 });
+      },
+      ({ code }) => {
+        if (this.destroyed) return;
+        prompt.showToast({
+          message: this.$t("settings.saveFailed", { code: code || "" }),
+          duration: 2000,
+        });
       }
     );
   },

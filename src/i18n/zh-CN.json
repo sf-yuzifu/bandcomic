@@ -268,7 +268,10 @@
       "clarityOk": "清晰",
       "clarityMid": "一般",
       "clarityLow": "偏模糊",
-      "preSuggest": "建议开启"
+      "preSuggest": "建议开启",
+      "applyRecommended": "应用推荐设置",
+      "applied": "已应用推荐设置",
+      "applyFailed": "无法获取推荐设置，请稍后重试"
     },
     "source": {
       "title": "漫画源",

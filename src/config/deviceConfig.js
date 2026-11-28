@@ -52,6 +52,17 @@ export function getDeviceLvglMajor(product) {
   return LVGL8_PRODUCTS.some((prefix) => name.indexOf(prefix) === 0) ? 8 : 9;
 }
 
+// 按真实屏幕宽度给图片推荐值：9 Pro 的 336px 屏不再默认拉 480px 图。
+// 宽度未知返回 null，调用方保持现有设置，避免设备信息失败时误覆盖。
+export function recommendedImageSettings(screenWidth) {
+  const width = Number(screenWidth);
+  if (!(width > 0)) return null;
+  return {
+    imageSize: String(Math.max(320, Math.min(480, Math.round(width)))),
+    imageQuality: width <= 400 ? "45" : "50",
+  };
+}
+
 export const DEVICE_RESERVED_SPACE = {
   "Xiaomi Smart Band 9 Pro": 64 * 1024 * 1024,
   "Xiaomi Watch S3": 1024 * 1024 * 1024,
