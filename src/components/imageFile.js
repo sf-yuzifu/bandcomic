@@ -25,6 +25,22 @@ function matches(bytes, pos, text) {
   return true;
 }
 
+// readArrayBuffer 文档写 Uint8Array，但部分固件实际返回 Int8Array 或 { buffer } 包装。
+// 统一成无符号视图，否则 0xFF 会变成 -1，JPEG/PNG 魔数校验永远失败。
+function headerBytes(data) {
+  if (!data) return data;
+  if (ArrayBuffer.isView(data)) {
+    return new Uint8Array(data.buffer, data.byteOffset || 0, data.byteLength);
+  }
+  const raw = data.buffer;
+  if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
+  if (ArrayBuffer.isView(raw)) {
+    return new Uint8Array(raw.buffer, raw.byteOffset || 0, raw.byteLength);
+  }
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return data;
+}
+
 function deviceLvglMajor(lvglMajor) {
   const explicit = Number(lvglMajor);
   if (explicit === 8 || explicit === 9) return explicit;
@@ -125,9 +141,7 @@ export function imageKind(uri) {
           position: 0,
           length: Math.min(HEADER_BYTES, info.length),
           success: (data) => {
-            const buffer = data && data.buffer;
-            const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : buffer;
-            resolve(kindOf(bytes, info.length));
+            resolve(kindOf(headerBytes(data), info.length));
           },
           fail: () => resolve(""),
         });
@@ -169,9 +183,7 @@ export function isValidImageFile(uri, allowLvgl, isCurrent, lvglMajor) {
           length: Math.min(HEADER_BYTES, info.length),
           success: (data) => {
             if (!active()) { resolve(false); return; }
-            const buffer = data && data.buffer;
-            const bytes = buffer instanceof ArrayBuffer ? new Uint8Array(buffer) : buffer;
-            resolve(isImageHeader(bytes, info.length, allowLvgl, lvglMajor));
+            resolve(isImageHeader(headerBytes(data), info.length, allowLvgl, lvglMajor));
           },
           fail: (data, code) => reject({ data: data, code: code }),
         });

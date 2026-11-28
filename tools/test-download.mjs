@@ -178,7 +178,7 @@ function harness({ cancellable = false, bin = false } = {}) {
     }, params);
   }
   const h = {
-    files, dirs, calls, pending, requests, routes, toasts, deleted, timers, storage,
+    files, dirs, calls, pending, requests, routes, toasts, deleted, timers, storage, file,
     global: appGlobal, instance,
     async mount(params) {
       const page = instance(params);
@@ -2497,6 +2497,26 @@ test("imageFile: imageKind identifies actual bytes for download naming", async (
   h.files.get("internal://cache/kind8rle.rle").writeUInt32LE(0, 4);
   assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/kind8rle.rle", true, () => true, 8), false);
   assert.equal(await h.global.$imageFile.imageKind("internal://cache/missing"), "");
+});
+
+test("imageFile: Int8Array readArrayBuffer is treated as unsigned bytes", async () => {
+  const h = harness();
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const png = imageBytes("PNG");
+  h.files.set("internal://cache/int8.jpg", jpg);
+  h.files.set("internal://cache/int8.png", png);
+  const original = h.file.readArrayBuffer;
+  h.file.readArrayBuffer = (options) => {
+    const raw = h.files.get(options.uri);
+    const start = options.position || 0;
+    const view = new Uint8Array(raw.subarray(start, start + options.length));
+    options.success({ buffer: new Int8Array(view) });
+  };
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/int8.jpg"), "jpeg");
+  assert.equal(await h.global.$imageFile.imageKind("internal://cache/int8.png"), "png");
+  assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/int8.jpg", false, () => true, 9), true);
+  assert.equal(await h.global.$imageFile.isValidImageFile("internal://cache/int8.png", false, () => true, 9), true);
+  h.file.readArrayBuffer = original;
 });
 
 
