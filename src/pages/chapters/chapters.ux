@@ -1,0 +1,574 @@
+<template>
+  <div class="container">
+    <img
+      if.static="{{ global.screenShape != 'circle' }}"
+      class="leftButton top"
+      src="/common/back.png"
+      @click="routeBack"
+    />
+    <text class="time">{{ time }}</text>
+    <text
+      class="title"
+      @click="
+        () => {
+          if (global.screenShape == 'circle') {
+            routeBack();
+          }
+        }
+      "
+    >
+      <span class="iconfont" if.static="{{ global.screenShape == 'circle' }}">&#xe685;</span>
+      <span>{{ mode === 'download' ? $t("chapters.pickTitle") : $t("chapters.title") }}</span>
+    </text>
+
+    <div class="chapter-select" if="{{ !loading && chapterList.length != 0 }}">
+      <scroll
+        id="chapterScroll"
+        scroll-y="true"
+        class="chapter-list"
+        bounces="true"
+        onscrolltop="onScrollTop"
+        onscrollbottom="onScrollBottom"
+      >
+        <div
+          for="{{ chapter in chapterList.slice(displayStart, displayEnd) }}"
+          class="chapter-item {{ chapter.selected ? 'selected' : '' }} {{ chapter.dlState }}"
+          @click="toggleChapter(chapter.num)"
+        >
+          <text static class="chapter-text">{{ $t("photo.chapter") }}</text>
+          <text class="chapter-text">{{ chapter.num }}</text>
+          <text class="chapter-name" if="{{ chapter.name }}">{{ chapter.name }}</text>
+          <text class="chapter-meta" if="{{ chapter.meta }}">{{ chapter.meta }}</text>
+        </div>
+      </scroll>
+      <text class="summary" if="{{ summary }}">{{ summary }}</text>
+      <div class="select-buttons">
+        <div class="button" @click="selectAll">
+          <text class="select-text">
+            {{
+              chapterList.length != 0 && selectedChapters.length == chapterList.length
+                ? $t("download.deselectAll")
+                : $t("download.selectAll")
+            }}
+          </text>
+        </div>
+        <div class="button" @click="confirmAction">
+          <text class="select-text">{{ actionLabel() }}</text>
+        </div>
+      </div>
+    </div>
+
+    <div class="empty" if="{{ !loading && chapterList.length == 0 }}">
+      <text class="empty-text">{{ $t("chapters.empty") }}</text>
+    </div>
+  </div>
+</template>
+
+<script>
+import router from "@system.router";
+import file from "@system.file";
+import prompt from "@system.prompt";
+
+// 共享模块统一挂 global（见 app.ux），页面不再 import 防 bundle 重复打包
+const { readComics, scanComicStorage } = global.$storage;
+const { deleteChaptersById } = global.$delete;
+const { serializeParams } = global.$route;const { createConfirmGuard } = global;
+
+const { getTime } = global;
+
+const CHAPTER_WINDOW = 18;
+const PAGE_FILE_RE = /^\d+(\.(bin|rle))?$/;
+
+const confirmDelete = createConfirmGuard();
+
+function getChapterDlState(entry) {
+  if (!entry || !entry.downloaded) return "";
+  if (!entry.page_count || entry.downloaded >= entry.page_count) return "dl-full";
+  return "dl-partial";
+}
+
+function formatFileSize(size) {
+  if (typeof size !== "number" || !(size > 0)) return "";
+  if (size < 1024) return size + "B";
+  if (size < 1024 * 1024) return (size / 1024).toFixed(2) + "KB";
+  if (size < 1024 * 1024 * 1024) return (size / (1024 * 1024)).toFixed(2) + "MB";
+  return (size / (1024 * 1024 * 1024)).toFixed(2) + "GB";
+}
+
+export default {
+  private: {
+    mode: "delete",
+    comicId: "",
+    id: "",
+    sourceToken: "",
+    name: "",
+    cover: "",
+    page_count: 0,
+    total_chapters: 0,
+    time: "",
+    chapterList: [],
+    selectedChapters: [],
+    displayStart: 0,
+    displayEnd: 18,
+    loading: true,
+    summary: "",
+  },
+
+  onShow() {
+    this.time = getTime();
+  },
+
+  onInit() {
+    this.mode = this.mode === "download" ? "download" : "delete";
+    this.comicId = this.comicId || this.id;
+    this.total_chapters = Number(this.total_chapters) || 0;
+    this.page_count = Number(this.page_count) || 0;
+    this.selectedChapters = [];
+    this.chapterList = [];
+    this.displayStart = 0;
+    this.displayEnd = CHAPTER_WINDOW;
+    this._chapterSizes = {};
+    this._deleting = false;
+    this._leaving = false;
+    if (this.mode === "download") this.initDownload();
+    else this.loadChapters();
+  },
+
+  initDownload() {
+    this.loading = true;
+    // 正常入口只在 total_chapters > 1 时打开本页；防御异常参数时退回单体下载。
+    if (this.total_chapters <= 1) {
+      this.leaveToDownload([1]);
+      return;
+    }
+    try {
+      this._comicId = global.$api.getSourceContext(this.sourceToken).key + "_" + this.id;
+    } catch (e) {
+      this._comicId = "";
+    }
+    const list = [];
+    for (let i = 1; i <= this.total_chapters; i++) {
+      list.push({ num: i, name: "", selected: false, dlState: "", meta: "" });
+    }
+    this.chapterList = list;
+    this.displayEnd = Math.min(CHAPTER_WINDOW, list.length);
+    this.loading = false;
+    this.markDownloadedChapters();
+  },
+
+  async markDownloadedChapters() {
+    if (!this._comicId) return;
+    const results = await Promise.all([
+      readComics().catch(() => []),
+      this.scanLocalChapterPages(this._comicId),
+    ]);
+    if (this.destroyed) return;
+    const comics = results[0];
+    const scannedPages = results[1];
+    const comic = (Array.isArray(comics) ? comics : []).find((c) => c.id === this._comicId);
+    const pageCountMap = {};
+    ((comic && comic.chapters) || []).forEach((c) => {
+      pageCountMap[c.num] = c.page_count || 0;
+    });
+    this.chapterList = this.chapterList.map((item) => ({
+      ...item,
+      dlState: getChapterDlState({
+        downloaded: scannedPages[item.num] || 0,
+        page_count: pageCountMap[item.num] || 0,
+      }),
+    }));
+  },
+
+  // 扫描磁盘返回 { 章节号: 实际页数 }，目录不存在/失败回空对象
+  scanLocalChapterPages(comicId) {
+    return new Promise((resolve) => {
+      file.get({
+        uri: `internal://files/${comicId}`,
+        recursive: true,
+        success: (data) => {
+          const pages = {};
+          (data.subFiles || []).forEach((item) => {
+            if (item.type !== "dir") return;
+            const num = parseInt(item.uri.split("/").pop().split("　")[0], 10);
+            if (!isNaN(num)) {
+              pages[num] = (item.subFiles || []).filter((f) =>
+                PAGE_FILE_RE.test(f.uri.split("/").pop())
+              ).length;
+            }
+          });
+          resolve(pages);
+        },
+        fail: () => resolve({}),
+      });
+    });
+  },
+
+  async loadChapters() {
+    this.loading = true;
+    let comics = [];
+    try {
+      comics = await readComics(true);
+    } catch (e) {
+      comics = [];
+    }
+    if (this.destroyed) return;
+    const comic = (Array.isArray(comics) ? comics : []).find((c) => c.id === this.comicId);
+    if (!comic || !comic.is_serial || !Array.isArray(comic.chapters) || comic.chapters.length === 0) {
+      this.chapterList = [];
+      this.total_chapters = 0;
+      this.loading = false;
+      this.updateSummary();
+      return;
+    }
+    this.name = comic.name || this.name;
+    // 先用元数据立即渲染，体积/实际页数扫描异步补齐，避免大漫画进页长时间空白
+    this.chapterList = comic.chapters
+      .slice()
+      .sort((a, b) => a.num - b.num)
+      .map((chapter) => ({
+        num: chapter.num,
+        name: chapter.name || "",
+        selected: false,
+        dlState: getChapterDlState(chapter),
+        meta: this.chapterMeta(chapter, chapter.size),
+      }));
+    this.total_chapters = this.chapterList.length;
+    this.displayStart = 0;
+    this.displayEnd = Math.min(CHAPTER_WINDOW, this.total_chapters);
+    this.loading = false;
+    this.updateSummary();
+    this.loadChapterSizes(comic);
+  },
+
+  async loadChapterSizes(comic) {
+    let scanned;
+    try {
+      scanned = await scanComicStorage(comic);
+    } catch (e) {
+      return; // 扫描失败只影响体积展示，章节列表仍可操作
+    }
+    if (this.destroyed) return;
+    const sizes = {};
+    scanned.chapters.forEach((chapter) => {
+      sizes[chapter.num] = chapter.size;
+    });
+    this._chapterSizes = sizes;
+    this.chapterList = this.chapterList.map((item) => {
+      const chapter = scanned.chapters.find((candidate) => candidate.num === item.num);
+      if (!chapter) return item;
+      return {
+        ...item,
+        dlState: getChapterDlState(chapter),
+        meta: this.chapterMeta(chapter, sizes[item.num]),
+      };
+    });
+    this.updateSummary();
+  },
+
+  chapterMeta(chapter, size) {
+    const pages = Number(chapter.page_count) || Number(chapter.downloaded) || 0;
+    const base = this.$t("chapters.pageCount", { pages });
+    const sizeText = formatFileSize(size);
+    return sizeText ? base + " · " + sizeText : base;
+  },
+
+  toggleChapter(chapterNum) {
+    const index = this.selectedChapters.indexOf(chapterNum);
+    if (index === -1) this.selectedChapters.push(chapterNum);
+    else this.selectedChapters.splice(index, 1);
+    for (let i = 0; i < this.chapterList.length; i++) {
+      if (this.chapterList[i].num === chapterNum) {
+        this.chapterList[i].selected = !this.chapterList[i].selected;
+        break;
+      }
+    }
+    this.updateSummary();
+  },
+
+  selectAll() {
+    const all = this.chapterList.length !== 0 && this.selectedChapters.length === this.chapterList.length;
+    this.selectedChapters = all ? [] : this.chapterList.map((chapter) => chapter.num);
+    for (let i = 0; i < this.chapterList.length; i++) {
+      this.chapterList[i].selected = !all;
+    }
+    this.updateSummary();
+  },
+
+  updateSummary() {
+    const count = this.selectedChapters.length;
+    if (!count) {
+      this.summary = "";
+      return;
+    }
+    if (this.mode === "delete") {
+      let size = 0;
+      this.selectedChapters.forEach((num) => {
+        size += Number(this._chapterSizes[num]) || 0;
+      });
+      this.summary = this.$t("chapters.selectedSize", { count, size: formatFileSize(size) || "0B" });
+    } else {
+      this.summary = this.$t("chapters.selected", { count });
+    }
+  },
+
+  actionLabel() {
+    const count = this.selectedChapters.length;
+    return this.mode === "delete"
+      ? this.$t("chapters.delete") + "(" + count + ")"
+      : this.$t("download.startDownload") + "(" + count + ")";
+  },
+
+  confirmAction() {
+    if (this.selectedChapters.length === 0) {
+      prompt.showToast({ message: this.$t("download.selectAtLeastOne"), duration: 2000 });
+      return;
+    }
+    if (this.mode === "download") {
+      if (this._leaving) return;
+      this._leaving = true;
+      this.leaveToDownload(this.selectedChapters.slice().sort((a, b) => a - b));
+      return;
+    }
+    if (this._deleting) return;
+    if (!confirmDelete("chapters", this.$t("chapters.deleteConfirm"), { duration: 2000 })) return;
+    this.deleteSelected();
+  },
+
+  leaveToDownload(nums) {
+    // 用 replace 而不是 push：下载完成时 download 页会 replace 到书架，
+    // 若保留本页，书架返回会回到已失效的旧选择页。
+    router.replace({
+      uri: "/pages/download",
+      params: serializeParams({
+        id: this.id,
+        sourceToken: this.sourceToken,
+        page_count: this.page_count,
+        chapter: nums[0] || 1,
+        name: this.name,
+        cover: this.cover,
+        total_chapters: this.total_chapters || 1,
+        selectedChapters: nums,
+      }),
+    });
+  },
+
+  async deleteSelected() {
+    if (this._deleting) return;
+    this._deleting = true;
+    const nums = this.selectedChapters.slice();
+    prompt.showToast({ message: this.$t("chapters.deleting"), duration: 1000 });
+    const result = await deleteChaptersById(this.comicId, nums, { fallback: true });
+    this._deleting = false;
+    if (this.destroyed) return;
+    if (result.status === "success") {
+      if (typeof global.runGC === "function") global.runGC();
+      prompt.showToast({
+        message: this.$t("chapters.deleted", { count: (result.deleted || nums).length }),
+        duration: 2000,
+      });
+      if (result.bookRemoved || result.remaining === 0) {
+        router.back();
+        return;
+      }
+      this.selectedChapters = [];
+      await this.loadChapters();
+      return;
+    }
+    prompt.showToast({
+      message: result.status === "partial"
+        ? this.$t("chapters.deletePartial", { message: result.message })
+        : result.message,
+      duration: 2500,
+    });
+    if (Array.isArray(result.deleted) && result.deleted.length) {
+      this.selectedChapters = [];
+      await this.loadChapters();
+    }
+  },
+
+  onScrollTop() {
+    if (this.displayStart === 0 || this._loadingMore) {
+      this._scrollTopTriggered = false;
+      return;
+    }
+    if (!this._scrollTopTriggered) {
+      this._scrollTopTriggered = true;
+      return;
+    }
+    this._scrollTopTriggered = false;
+    this._scrollBottomTriggered = false;
+    this._loadingMore = true;
+    this.displayStart = Math.max(0, this.displayStart - CHAPTER_WINDOW);
+    this.displayEnd = Math.min(this.displayStart + CHAPTER_WINDOW, this.total_chapters);
+    this._loadingMore = false;
+  },
+
+  onScrollBottom() {
+    if (this.displayEnd >= this.total_chapters || this._loadingMore) {
+      this._scrollBottomTriggered = false;
+      return;
+    }
+    if (!this._scrollBottomTriggered) {
+      this._scrollBottomTriggered = true;
+      return;
+    }
+    this._scrollTopTriggered = false;
+    this._scrollBottomTriggered = false;
+    this._loadingMore = true;
+    this.displayEnd = Math.min(this.displayEnd + CHAPTER_WINDOW, this.total_chapters);
+    this.displayStart = Math.max(0, this.displayEnd - CHAPTER_WINDOW);
+    this._loadingMore = false;
+  },
+
+  routeBack() {
+    router.back();
+  },
+
+  onDestroy() {
+    this.destroyed = true;
+  },
+};
+</script>
+
+<style>
+@import "../../common/base.css";
+
+.container {
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+}
+
+.chapter-select {
+  width: 100%;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px;
+}
+
+.chapter-list {
+  width: 100%;
+  flex: 1;
+  flex-wrap: wrap;
+}
+
+.chapter-item {
+  width: 31%;
+  background-color: #262626;
+  border-radius: 12px;
+  justify-content: center;
+  align-items: center;
+  margin: 3.33%;
+  border: 3px solid rgba(255, 255, 255, 0.24);
+  flex-direction: column;
+}
+
+.dl-full {
+  background-color: #17394d;
+  border-color: #4fc3f7;
+}
+
+.dl-partial {
+  background-color: #4d3a17;
+  border-color: #ffa726;
+}
+
+.selected {
+  background-color: #4caf50;
+  border-color: #4caf50;
+}
+
+.chapter-text {
+  font-size: 24px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+.chapter-name {
+  width: 92%;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.75);
+  text-align: center;
+  lines: 1;
+  text-overflow: ellipsis;
+}
+
+.chapter-meta {
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+  lines: 1;
+}
+
+.summary {
+  margin-top: 8px;
+  font-size: 20px;
+  color: rgba(255, 255, 255, 0.7);
+  font-weight: bold;
+}
+
+.select-text {
+  font-size: 24px;
+  color: #ffffff;
+  font-weight: bold;
+  text-align: center;
+}
+
+.select-buttons {
+  margin-top: 12px;
+  width: 100%;
+  flex-direction: row;
+  justify-content: space-between;
+}
+
+.button {
+  min-width: auto;
+  height: 100%;
+  border: 3px solid rgba(255, 255, 255, 0.24);
+  background-color: #262626;
+  padding: 10px 6px;
+  border-radius: 100%;
+  justify-content: center;
+  align-items: center;
+}
+
+.empty {
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  flex: 1;
+  flex-direction: column;
+}
+
+.empty-text {
+  margin-top: 24px;
+  font-size: 32px;
+  color: #ffffff;
+  font-weight: bold;
+}
+
+@media (shape: rect) {
+  .select-buttons {
+    width: 95%;
+  }
+}
+
+@media (device-type: watch) and (shape: circle) {
+  .chapter-select {
+    width: 90%;
+  }
+
+  .select-buttons {
+    flex-direction: column;
+    width: 50%;
+    height: 160px;
+  }
+
+  .button {
+    margin-bottom: 10px;
+    padding: 5px;
+  }
+}
+</style>

@@ -43,6 +43,7 @@ function harness() {
   const sandbox = {
     prompt: { showToast: (options) => h.toasts.push(options.message) }, file,
     readComics: () => h.readComics ? h.readComics() : Promise.resolve(h.books),
+    readHistory: () => Promise.resolve(h.history || []),
     readSources: () => h.readSources ? h.readSources() : Promise.resolve(h.sources),
     readJsonFile: () => Promise.resolve(h.sources),
     writeCookie: (cookies) => { h.cookieWrites.push(JSON.parse(JSON.stringify(cookies))); return Promise.resolve(); },

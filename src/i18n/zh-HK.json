@@ -164,6 +164,19 @@
     "retryFailedPages": "正在重新下載 {count} 張失敗的圖片",
     "allFailed": "全部下載失敗"
   },
+  "chapters": {
+    "title": "章節管理",
+    "pickTitle": "選擇章節",
+    "delete": "刪除",
+    "deleteConfirm": "再次點擊刪除所選章節",
+    "deleting": "正在刪除...",
+    "deleted": "已刪除 {count} 章",
+    "deletePartial": "部分章節刪除失敗：{message}",
+    "selected": "已選 {count} 章",
+    "selectedSize": "已選 {count} 章 · {size}",
+    "pageCount": "{pages}頁",
+    "empty": "沒有可管理的章節"
+  },
   "edit": {
     "title": "編輯漫畫來源",
     "input": "輸入漫畫來源",

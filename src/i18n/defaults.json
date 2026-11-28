@@ -164,6 +164,19 @@
     "retryFailedPages": "Retrying {count} failed images",
     "allFailed": "All downloads failed"
   },
+  "chapters": {
+    "title": "Chapters",
+    "pickTitle": "Select chapters",
+    "delete": "Delete",
+    "deleteConfirm": "Tap again to delete selected chapters",
+    "deleting": "Deleting...",
+    "deleted": "Deleted {count} chapters",
+    "deletePartial": "Some chapters could not be deleted: {message}",
+    "selected": "{count} selected",
+    "selectedSize": "{count} selected · {size}",
+    "pageCount": "{pages}p",
+    "empty": "No chapters to manage"
+  },
   "edit": {
     "title": "Edit Sources",
     "input": "Enter source",

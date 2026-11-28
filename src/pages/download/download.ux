@@ -2,14 +2,14 @@
   <div class="container">
     <div
       id="mask"
-      if="{{ !showChapterSelect && global.screenShape == 'circle' && !downloadError }}"
+      if="{{ global.screenShape == 'circle' && !downloadError }}"
     >
       <image
         style="top: 300px; width: 926px; height: 926px"
         src="/common/{{ processing ? 'success':'dling' }}_s4.png"
       ></image>
     </div>
-    <div id="mask" if="{{ !showChapterSelect && global.screenShape == 'circle' && downloadError }}">
+    <div id="mask" if="{{ global.screenShape == 'circle' && downloadError }}">
       <image
         static
         style="top: 300px; width: 926px; height: 926px"
@@ -50,49 +50,12 @@
       @click="routeBack"
     />
 
-    <!-- 章节选择界面 -->
-    <div class="chapter-select" if="{{ showChapterSelect && !downloadError }}">
-      <div style="width: 100%; height: 100%">
-        <scroll
-          id="chapterScroll"
-          scroll-y="true"
-          class="chapter-list"
-          bounces="true"
-          onscrolltop="onScrollTop"
-          onscrollbottom="onScrollBottom"
-        >
-          <div
-            for="{{ chapter in chapterList.slice(displayStart, displayEnd) }}"
-            class="chapter-item {{ chapter.selected ? 'selected' : '' }} {{ chapter.dlState }}"
-            @click="toggleChapter(chapter.num)"
-          >
-            <text static class="chapter-text">{{ $t("photo.chapter") }}</text>
-            <text class="chapter-text">{{ chapter.num }}</text>
-          </div>
-        </scroll>
-      </div>
-      <div class="select-buttons">
-        <div class="button" @click="selectAll">
-          <text class="select-text">
-            {{
-              selectedChapters.length == total_chapters
-                ? $t("download.deselectAll")
-                : $t("download.selectAll")
-            }}
-          </text>
-        </div>
-        <div class="button" @click="startBatchDownload">
-          <text class="select-text">
-            {{ $t("download.startDownload") }}({{ selectedChapters.length }})
-          </text>
-        </div>
-      </div>
-    </div>
+    <!-- 章节选择已移到 pages/chapters，本页只负责执行下载队列 -->
 
     <!-- 方形手表下载界面 -->
     <div
       class="downloading"
-      if="{{ !showChapterSelect && global.screenShape != 'circle' && !downloadError }}"
+      if="{{ global.screenShape != 'circle' && !downloadError }}"
     >
       <image src="/common/{{ processing ? 'success':'dling' }}.png"></image>
       <text class="dl-text">
@@ -101,7 +64,7 @@
     </div>
     <div
       id="process"
-      if="{{ !showChapterSelect && global.screenShape != 'circle' && !downloadError }}"
+      if="{{ global.screenShape != 'circle' && !downloadError }}"
     >
       <text class="content">
         {{ $t("download.page", { page: page, total_page: page_count }) }}
@@ -110,7 +73,7 @@
     </div>
     <div
       class="downloading"
-      if="{{ !showChapterSelect && global.screenShape != 'circle' && downloadError }}"
+      if="{{ global.screenShape != 'circle' && downloadError }}"
     >
       <image static src="/common/fail.png"></image>
       <text class="dl-text">{{ downloadError }}</text>
@@ -119,7 +82,7 @@
     <!-- 圆形手表下载界面 -->
     <div
       class="downloading"
-      if="{{ !showChapterSelect && global.screenShape == 'circle' && !downloadError }}"
+      if="{{ global.screenShape == 'circle' && !downloadError }}"
     >
       <text class="dl-text">
         {{ processing ? $t("download.complete") : $t("download.downloading") }}
@@ -128,7 +91,7 @@
     </div>
     <div
       id="process"
-      if="{{ !showChapterSelect && global.screenShape == 'circle' && !downloadError }}"
+      if="{{ global.screenShape == 'circle' && !downloadError }}"
     >
       <text class="content">
         {{ $t("download.page", { page: page, total_page: page_count }) }}
@@ -137,14 +100,14 @@
     </div>
     <div
       class="downloading"
-      if="{{ !showChapterSelect && global.screenShape == 'circle' && downloadError }}"
+      if="{{ global.screenShape == 'circle' && downloadError }}"
     >
       <text static class="dl-text">{{ $t("download.downloadFailed") }}</text>
       <image static src="/common/fail_icon.png"></image>
     </div>
     <div
       id="process-s4"
-      if="{{ !showChapterSelect && global.screenShape == 'circle' && downloadError }}"
+      if="{{ global.screenShape == 'circle' && downloadError }}"
     >
       <text class="content">{{ downloadError }}</text>
     </div>
@@ -158,9 +121,10 @@ import prompt from "@system.prompt";
 
 // 共享模块统一挂 global（见 app.ux），页面不再 import 防 bundle 重复打包
 const { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl } = global.$img;
-const { updateComicMeta, isAlreadyExistsError, readComics } = global.$storage;
+const { updateComicMeta, isAlreadyExistsError } = global.$storage;
 const { apiFetch, buildPhotoUrl, FETCH_ERROR, getHttpStatus, isHttpSuccess, getSourceContext, formatApiError } = global.$api;
 const { isValidImageFile, deleteImageTemp } = global.$imageFile;
+const { parseParam } = global.$route;
 
 const { getTime } = global;
 
@@ -168,7 +132,6 @@ const MAX_RETRY = 3;
 // 失败页数超过该阈值视为网络/服务器整体故障
 const MAX_FAILED_TOLERANCE = 3;
 
-const CHAPTER_WINDOW = 18;
 const DOWNLOAD_ABORTED = new Error("download aborted");
 const PAGE_FILE_RE = /^\d+(\.(bin|rle))?$/;
 let imageRequestSeq = 0;
@@ -187,12 +150,17 @@ function stateGatewayTransaction(state) {
   return !!(state && state.gateway && state.gateway.transaction);
 }
 
-// 章节本地下载状态：完整下载 → "dl-full"；本地有页但不完整 → "dl-partial"；
-// 无记录或 0 页 → ""（无标记）。page_count 缺失的旧数据有页即视为完整
-function getChapterDlState(entry) {
-  if (!entry || !entry.downloaded) return "";
-  if (!entry.page_count || entry.downloaded >= entry.page_count) return "dl-full";
-  return "dl-partial";
+// 章节选择由 pages/chapters 通过路由参数传入（JSON 字符串或数组）。
+// 过滤非法/重复章号并升序，保证批量下载顺序稳定。
+function parseChapterSelection(value) {
+  const parsed = parseParam(value);
+  if (!Array.isArray(parsed)) return [];
+  const nums = [];
+  parsed.forEach((item) => {
+    const num = typeof item === "string" ? parseInt(item, 10) : item;
+    if (Number.isSafeInteger(num) && num >= 1) nums.push(num);
+  });
+  return Array.from(new Set(nums)).sort((a, b) => a - b);
 }
 
 export default {
@@ -205,13 +173,9 @@ export default {
     processing: false,
     chapter: 0,
     downloadError: "",
-    showChapterSelect: false,
-    chapterList: [],
     selectedChapters: [],
     total_chapters: 0,
     chapterName: "",
-    displayStart: 0,
-    displayEnd: 18,
     queuePosition: "",
     gatewayTaskId: "",
   },
@@ -262,9 +226,7 @@ export default {
       coverDone: false,
       retryNotified: false,
       currentChapterIndex: 0,
-      loadingMore: false,
-      scrollTopTriggered: false,
-      scrollBottomTriggered: false,
+      batchActive: false,
       pending: [],
       storageDirty: false,
       source: { ...sourceContext.source },
@@ -272,6 +234,7 @@ export default {
       sourceContext: sourceContext,
       imageSettings: { ...global.APP_SETTING },
     });
+    this.selectedChapters = parseChapterSelection(this.selectedChapters);
     if (this.gatewayTaskId) {
       const context = global.$gateway.getDownloadContext(this.gatewayTaskId);
       if (!context) { this.downloadError = "本地导入任务已失效"; return; }
@@ -294,7 +257,6 @@ export default {
       this.chapter = context.task.chapters[0].chapterNum;
       this.page_count = Number(context.detail.page_count);
     }
-    this.showChapterSelect = stateGatewayTransaction(state) ? state.gateway.task.isSerial : this.total_chapters > 1;
     await this.initData();
     if (!this.isDownloadActive(state)) return;
     if (state.gateway && this.is_serial) {
@@ -307,10 +269,13 @@ export default {
       });
       return;
     }
-    if (!(this.is_serial && this.total_chapters > 1)) {
-      // 错误已在 startDownloadProcess 内反映到 downloadError UI
-      this.startDownloadProcess(state).catch(() => {});
+    if (this.is_serial && this.total_chapters > 1) {
+      // 章节已由 pages/chapters 选好；没有选择时保持待机，等待外部再次进入。
+      if (this.selectedChapters.length) this.startBatchDownload().catch(() => {});
+      return;
     }
+    // 错误已在 startDownloadProcess 内反映到 downloadError UI
+    this.startDownloadProcess(state).catch(() => {});
   },
 
   isDownloadActive(state) {
@@ -394,156 +359,11 @@ export default {
   async initData() {
     this.is_serial = this._downloadState.gateway && this._downloadState.gateway.transaction ?
       this._downloadState.gateway.task.isSerial : this.total_chapters > 1;
-    this.displayStart = 0;
-    this.displayEnd = Math.min(CHAPTER_WINDOW, this.total_chapters);
-    if (stateGatewayTransaction(this._downloadState)) {
-      this.chapterList = this._downloadState.gateway.task.chapters.map((c) => ({ num: c.chapterNum, selected: true, dlState: "" }));
-      this.displayEnd = Math.min(CHAPTER_WINDOW, this.chapterList.length);
-      return;
-    }
-    if (this.is_serial) {
-      // 先同步渲染章节网格，已下载标记异步补齐，进页不被 IO 阻塞
-      this.chapterList = [];
-      for (let i = 1; i <= this.total_chapters; i++) {
-        this.chapterList.push({
-          num: i,
-          selected: false,
-          dlState: "",
-        });
-      }
-      if (!stateGatewayTransaction(this._downloadState)) this.markDownloadedChapters();
-    }
-  },
-
-  // 异步标记各章本地下载状态，让用户分辨哪些章已下载过。
-  // 已下页数以磁盘实际文件为准（下载中途退出时元数据 downloaded 滞后，
-  // syncComicStorageMeta 要等队列完整结束后才回写）；总页数取元数据登记的 API 页数。
-  // 两个 IO 无依赖，并行发起
-  async markDownloadedChapters() {
-    const state = this._downloadState;
-    const comicId = state.comicId;
-    const results = await Promise.all([
-      readComics().catch(() => []),
-      this.scanLocalChapterPages(comicId),
-    ]);
-    // 页面已销毁（IO 期间退出）则不再 patch
-    if (!this.isDownloadActive(state)) return;
-    const comics = results[0];
-    const scannedPages = results[1];
-    const comic = (Array.isArray(comics) ? comics : []).find((c) => c.id === comicId);
-    const pageCountMap = {};
-    ((comic && comic.chapters) || []).forEach((c) => {
-      pageCountMap[c.num] = c.page_count || 0;
-    });
-    // 一次性整体替换触发一次渲染；用户已勾选的 selected 状态保留
-    this.chapterList = this.chapterList.map((item) => ({
-      ...item,
-      dlState: getChapterDlState({
-        downloaded: scannedPages[item.num] || 0,
-        page_count: pageCountMap[item.num] || 0,
-      }),
-    }));
-  },
-
-  // 扫描本漫磁盘目录，返回 { 章节号: 实际页数 }；目录不存在/扫描失败回空对象
-  scanLocalChapterPages(comicId) {
-    return new Promise((resolve) => {
-      file.get({
-        uri: `internal://files/${comicId}`,
-        recursive: true,
-        success: (data) => {
-          const pages = {};
-          (data.subFiles || []).forEach((item) => {
-            if (item.type !== "dir") return;
-            const num = parseInt(item.uri.split("/").pop().split("　")[0], 10);
-            if (!isNaN(num)) {
-              pages[num] = (item.subFiles || []).filter((f) =>
-                PAGE_FILE_RE.test(f.uri.split("/").pop())
-              ).length;
-            }
-          });
-          resolve(pages);
-        },
-        fail: () => resolve({}),
-      });
-    });
-  },
-
-  toggleChapter(chapterNum) {
-    const index = this.selectedChapters.indexOf(chapterNum);
-    if (index === -1) {
-      this.selectedChapters.push(chapterNum);
-    } else {
-      this.selectedChapters.splice(index, 1);
-    }
-    for (let i = 0; i < this.chapterList.length; i++) {
-      if (this.chapterList[i].num === chapterNum) {
-        this.chapterList[i].selected = !this.chapterList[i].selected;
-        break;
-      }
-    }
-  },
-
-  selectAll() {
-    if (this.selectedChapters.length == this.total_chapters) {
-      this.selectedChapters = [];
-      for (let i = 0; i < this.chapterList.length; i++) {
-        this.chapterList[i].selected = false;
-      }
-    } else {
-      this.selectedChapters = [];
-      for (let i = 1; i <= this.total_chapters; i++) {
-        this.selectedChapters.push(i);
-      }
-      for (let i = 0; i < this.chapterList.length; i++) {
-        this.chapterList[i].selected = true;
-      }
-    }
-  },
-
-  onScrollTop() {
-    const state = this._downloadState;
-    if (!this.isDownloadActive(state)) return;
-    if (this.displayStart === 0 || state.loadingMore) {
-      state.scrollTopTriggered = false;
-      return;
-    }
-    if (!state.scrollTopTriggered) {
-      state.scrollTopTriggered = true;
-      return;
-    }
-    state.scrollTopTriggered = false;
-    state.scrollBottomTriggered = false;
-    state.loadingMore = true;
-    this.displayStart = Math.max(0, this.displayStart - CHAPTER_WINDOW);
-    // 窗口长度恒 min(CHAPTER_WINDOW, total)：首窗不满时向尾部取满，保证可滚动
-    this.displayEnd = Math.min(this.displayStart + CHAPTER_WINDOW, this.total_chapters);
-    state.loadingMore = false;
-  },
-
-  onScrollBottom() {
-    const state = this._downloadState;
-    if (!this.isDownloadActive(state)) return;
-    if (this.displayEnd >= this.total_chapters || state.loadingMore) {
-      state.scrollBottomTriggered = false;
-      return;
-    }
-    if (!state.scrollBottomTriggered) {
-      state.scrollBottomTriggered = true;
-      return;
-    }
-    state.scrollTopTriggered = false;
-    state.scrollBottomTriggered = false;
-    state.loadingMore = true;
-    this.displayEnd = Math.min(this.displayEnd + CHAPTER_WINDOW, this.total_chapters);
-    // 末窗不足一页时向前回填取满，保证窗口内容始终超高可滚动回翻
-    this.displayStart = Math.max(0, this.displayEnd - CHAPTER_WINDOW);
-    state.loadingMore = false;
   },
 
   async startBatchDownload() {
     const state = this._downloadState;
-    if (!this.isDownloadActive(state) || !this.showChapterSelect) return;
+    if (!this.isDownloadActive(state) || state.batchActive) return;
     if (this.selectedChapters.length === 0) {
       prompt.showToast({
         message: this.$t("download.selectAtLeastOne"),
@@ -554,7 +374,7 @@ export default {
     const lease = stateGatewayTransaction(state) ? state.mutation : global.$storage.acquireComicMutation(state.comicId);
     if (!lease) { this.downloadError = "该漫画正在删除或下载，请稍后重试"; return; }
     state.mutation = lease;
-    this.showChapterSelect = false;
+    state.batchActive = true;
     state.failedChapters = [];
     state.coverDone = false;
     this.queuePosition = "";
@@ -564,6 +384,7 @@ export default {
     } catch (e) {
       if (this.isDownloadActive(state)) throw e;
     } finally {
+      state.batchActive = false;
       if (state.mutation === lease) state.mutation = null;
       if (!stateGatewayTransaction(state)) lease.release();
     }
@@ -1386,81 +1207,6 @@ export default {
   margin-right: 40px;
 }
 
-/* 章节选择界面样式 */
-.chapter-select {
-  width: 100%;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  padding: 20px;
-}
-
-.chapter-list {
-  width: 100%;
-  flex: 1;
-  flex-wrap: wrap;
-}
-
-.chapter-item {
-  width: 31%;
-  background-color: #262626;
-  border-radius: 12px;
-  justify-content: center;
-  align-items: center;
-  margin: 3.33%;
-  border: 3px solid rgba(255, 255, 255, 0.24);
-  flex-direction: column;
-}
-
-/* 已下载状态提示色：蓝=完整下载，橙=部分下载（不完整）
-   需定义在 .selected 之前，选中态绿色背景/边框可完整覆盖提示色 */
-.dl-full {
-  background-color: #17394d;
-  border-color: #4fc3f7;
-}
-
-.dl-partial {
-  background-color: #4d3a17;
-  border-color: #ffa726;
-}
-
-.selected {
-  background-color: #4caf50;
-  border-color: #4caf50;
-}
-
-.chapter-text {
-  font-size: 24px;
-  color: #ffffff;
-  font-weight: bold;
-  text-align: center;
-}
-
-.select-text {
-  font-size: 24px;
-  color: #ffffff;
-  font-weight: bold;
-  text-align: center;
-}
-
-.select-buttons {
-  margin-top: 20px;
-  width: 100%;
-  flex-direction: row;
-  justify-content: space-between;
-}
-
-.button {
-  min-width: auto;
-  height: 100%;
-  border: 3px solid rgba(255, 255, 255, 0.24);
-  background-color: #262626;
-  padding: 10px 6px;
-  border-radius: 100%;
-  justify-content: center;
-  align-items: center;
-}
-
 /* 方形手表适配 */
 @media (shape: rect) {
   #process {
@@ -1480,18 +1226,10 @@ export default {
     flex: 1;
     flex-direction: column;
   }
-
-  .select-buttons {
-    width: 95%;
-  }
 }
 
 /* 圆形手表适配 */
 @media (device-type: watch) and (shape: circle) {
-  .chapter-select {
-    width: 90%;
-  }
-
   .container {
     justify-content: center;
   }
@@ -1547,22 +1285,6 @@ export default {
     background-color: #262626;
     border-radius: 100%;
     justify-content: space-around;
-  }
-
-  .chapter-list {
-    margin-top: 72px;
-    width: 90%;
-  }
-
-  .select-buttons {
-    flex-direction: column;
-    width: 50%;
-    height: 160px;
-  }
-
-  .button {
-    margin-bottom: 10px;
-    padding: 5px;
   }
 }
 

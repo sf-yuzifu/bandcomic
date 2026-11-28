@@ -81,6 +81,9 @@
                   <text class="meta">{{ $t("offline.size") }} {{ $item.size }}</text>
                 </div>
               </div>
+              <div class="delete-btn" if="{{ $item.is_serial }}" @click="manageChapters($item)">
+                <image static src="/common/more.png" class="delete-icon"></image>
+              </div>
               <div class="delete-btn" @click="del($item.id)">
                 <image static src="/common/del.png" class="delete-icon"></image>
               </div>
@@ -223,7 +226,7 @@ function formatFileSize(size) {
 
 const confirmDelHistory = createConfirmGuard();
 
-const PAGE_FILE_RE = /^\d+(\.bin)?$/;
+const PAGE_FILE_RE = /^\d+(\.(bin|rle))?$/;
 
 // metaStale 自愈扫描的会话级缓存：key = 漫画 id + chapters 元数据指纹。
 // 中断漫画的回写不会改变"未完成"状态（downloaded 仍 < page_count），
@@ -269,10 +272,17 @@ export default {
     isLoadingHistory: false,
     enableSwipe: true,
     cleanSeq: 0,
+    mutationSeq: 0,
   },
 
   onShow() {
     this.time = getTime();
+    const currentMutationSeq = (typeof global !== "undefined" && global.__comicsMutationSeq) || 0;
+    if (currentMutationSeq !== this.mutationSeq) {
+      this.mutationSeq = currentMutationSeq;
+      // 章节删除/整本删除后回到书架：重算体积、章节列表与未完成角标
+      if (!this.destroyed) this.loadingComic();
+    }
     const currentCleanSeq = (typeof global !== "undefined" && global.__tempFilesCleanSeq) || 0;
     if (currentCleanSeq !== this.cleanSeq) {
       this.cleanSeq = currentCleanSeq;
@@ -289,6 +299,7 @@ export default {
     openedComicsIndex = -1;
     openedHistoryIndex = -1;
     this.cleanSeq = (typeof global !== "undefined" && global.__tempFilesCleanSeq) || 0;
+    this.mutationSeq = (typeof global !== "undefined" && global.__comicsMutationSeq) || 0;
     if (global.deviceProduct) {
       this.enableSwipe = global.deviceProduct !== "Xiaomi Smart Band 9 Pro";
     } else {
@@ -332,7 +343,8 @@ export default {
     if (openedComicsIndex !== -1 && openedComicsIndex !== index) {
       const scrollEl = this.$element('scroll_' + openedComicsIndex);
       if (scrollEl) {
-        scrollEl.scrollBy({ left: -100 });
+        // 两个滑出按钮（章节管理 + 删除），回滚需覆盖全部展开宽度
+        scrollEl.scrollBy({ left: -200 });
       }
     }
     // 更新当前滑出的卡片索引
@@ -851,6 +863,18 @@ export default {
         cover: val.coverUri,
         title: val.name,
       }),
+    });
+  },
+
+  manageChapters(item) {
+    if (!item || !item.is_serial) return;
+    router.push({
+      uri: "/pages/chapters",
+      params: {
+        mode: "delete",
+        comicId: item.id,
+        title: item.name,
+      },
     });
   },
 

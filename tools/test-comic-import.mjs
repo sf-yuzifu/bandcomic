@@ -236,7 +236,7 @@ for (const number of [1, 5, 100000]) {
     const { page, promise } = await h.mount(); await promise;
     for (let n = 0; n < 30 && !h.requests.some((r) => r.url.endsWith("/result")); n++) await new Promise((resolve) => setTimeout(resolve, 2));
     assert.equal(page.downloadError, "", String(page.downloadError));
-    assert.equal(page.chapterList.length, 1, "sparse high chapter numbers must not allocate all preceding chapters");
+    assert.deepEqual(page.selectedChapters, [number], "sparse high chapter numbers must not allocate all preceding chapters");
     assert.equal(h.books().length, 1, JSON.stringify({ requests: h.requests.map((r) => [r.url, r.data]),
       failed: page._downloadState.failedChapters, draft: page._downloadState.gateway.transaction.draft }));
     assert.deepEqual(h.books()[0].chapters.map((c) => c.num), [number]); assert.equal(h.books()[0].is_serial, true);

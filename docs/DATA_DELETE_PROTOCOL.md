@@ -4,6 +4,8 @@
 
 本协议用于 AstroBox 同步器请求腕上漫画删除设备本地漫画或自定义漫画源。控制请求和结果均使用 Interconnect，独立于列表通过 HTTP 或互联回传的选择；不要求设备支持原生 fetch。
 
+> 章节级删除目前只在设备本地 UI（`pages/chapters`）执行，不扩展本协议的 `kind` 字段；插件仍按整本 `comic` 删除。设备端章节删除保持 `total_chapters` 不变，仅移除目标章节目录与 `chapters` 记录。
+
 ## 能力与身份
 
 - 插件 `hs_ping.caps` 与快应用 `hs_pong.caps` 声明 `deleteProtocol: 1`。插件仅在接受目标设备本次握手后启用新协议；未声明能力的旧端继续使用原名称命令。

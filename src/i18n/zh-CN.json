@@ -164,6 +164,19 @@
     "retryFailedPages": "正在重新下载 {count} 张失败的图片",
     "allFailed": "全部下载失败"
   },
+  "chapters": {
+    "title": "章节管理",
+    "pickTitle": "选择章节",
+    "delete": "删除",
+    "deleteConfirm": "再次点击删除所选章节",
+    "deleting": "正在删除...",
+    "deleted": "已删除 {count} 章",
+    "deletePartial": "部分章节删除失败：{message}",
+    "selected": "已选 {count} 章",
+    "selectedSize": "已选 {count} 章 · {size}",
+    "pageCount": "{pages}页",
+    "empty": "没有可管理的章节"
+  },
   "edit": {
     "title": "编辑漫画源",
     "input": "输入漫画源",

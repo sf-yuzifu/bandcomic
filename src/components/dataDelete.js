@@ -1,5 +1,18 @@
 import file from "@system.file";
-import { readComics, updateJsonFile, COMICS_URI, SOURCES_URI, FILE_ERROR, acquireComicMutation, comicStorageIds } from "./storage";
+import {
+  readComics,
+  readHistory,
+  updateJsonFile,
+  COMICS_URI,
+  HISTORY_URI,
+  SOURCES_URI,
+  FILE_ERROR,
+  acquireComicMutation,
+  comicStorageIds,
+  comicStorageId,
+  comicChapterUri,
+  scanComicStorage,
+} from "./storage";
 import { ensureUsingSourceValid } from "./api";
 
 export const DELETE_PROTOCOL = 1;
@@ -58,6 +71,70 @@ async function removeDirectory(uri, fallback) {
   return "removed";
 }
 
+function bumpComicsMutation() {
+  if (typeof global !== "undefined") {
+    global.__comicsMutationSeq = (global.__comicsMutationSeq || 0) + 1;
+  }
+}
+
+function sharedStorageIds(list, id) {
+  return new Set(list.filter((c) => c && c.id !== id).reduce((ids, c) =>
+    ids.concat(c.storageId ? comicStorageIds(c) : [c.id]), []));
+}
+
+function changedIndexError() {
+  const error = new Error("Comic changed during deletion");
+  error.code = "INDEX_CHANGED";
+  return error;
+}
+
+// Roots own the cover for the primary storage id and chapters for imported
+// versions. Removal is all-or-nothing per root; callers commit the index only
+// after every root is gone.
+async function removeComicRoots(list, target, options) {
+  const roots = target.storageId ? comicStorageIds(target) : [target.id];
+  const shared = sharedStorageIds(list, target.id);
+  if (roots.some((root) => shared.has(root))) throw { code: "SHARED_STORAGE" };
+  let removedRoots = 0;
+  try {
+    for (const root of roots) {
+      const result = await removeDirectory("internal://files/" + root + "/", options.fallback);
+      if (result === "removed") removedRoots++;
+    }
+  } catch (e) {
+    throw { code: e.code || "FILES_DELETE_FAILED", partial: removedRoots > 0 || !!e.partial };
+  }
+  return removedRoots ? "removed" : "missing";
+}
+
+function historyChanged(comicId, matcher) {
+  const historyId = "local_" + comicId;
+  return readHistory().then((list) => {
+    if (!Array.isArray(list)) return;
+    const matched = list.some((item) => item && item.id === historyId && matcher(item));
+    if (!matched) return;
+    return updateJsonFile(HISTORY_URI, [], (current) => {
+      if (!Array.isArray(current)) return current;
+      return current.filter((item) => !item || item.id !== historyId || !matcher(item));
+    });
+  }).catch((e) => {
+    console.debug("章节阅读历史清理失败: " + (e && e.code));
+  });
+}
+
+function removeLocalHistory(comicId) {
+  return historyChanged(comicId, () => true);
+}
+
+// Remove only entries pointing at the deleted chapter numbers; other local
+// chapters keep their reading position.
+function cleanChapterHistory(comicId, chapterNums) {
+  return historyChanged(comicId, (item) => {
+    const num = item.chapterNum !== undefined ? item.chapterNum : item.chapter;
+    return chapterNums.has(num);
+  });
+}
+
 export async function deleteComicById(id, options = {}) {
   if (!validComicId(id)) return failure("INVALID_TARGET", "漫画 ID 无效");
   const lease = acquireComicMutation(id);
@@ -74,30 +151,19 @@ export async function deleteComicById(id, options = {}) {
     name = target.name || id;
     const fingerprint = JSON.stringify(target);
     let filesState;
-    let removedRoots = 0;
     try {
-      const roots = target.storageId ? comicStorageIds(target) : [target.id];
-      const shared = new Set(list.filter((c) => c && c.id !== id).reduce((ids, c) =>
-        ids.concat(c.storageId ? comicStorageIds(c) : [c.id]), []));
-      if (roots.some((root) => shared.has(root))) throw { code: "SHARED_STORAGE" };
-      let removed = false;
-      for (const root of roots) {
-        const result = await removeDirectory("internal://files/" + root + "/", options.fallback);
-        if (result === "removed") removedRoots++;
-        removed = removed || result === "removed";
-      }
-      filesState = removed ? "removed" : "missing";
+      filesState = await removeComicRoots(list, target, options);
     }
     catch (e) {
       return failure("FILES_DELETE_FAILED", "删除失败，请重试", {
-        status: e.partial || removedRoots ? "partial" : "failed", name, ioCode: e.code,
+        status: e.partial ? "partial" : "failed", name, ioCode: e.code,
       });
     }
     try {
       await updateJsonFile(COMICS_URI, [], (current) => {
         if (!Array.isArray(current)) throw new Error("Invalid comic index");
         const matches = current.filter((c) => c && c.id === id);
-        if (matches.length !== 1 || JSON.stringify(matches[0]) !== fingerprint) throw new Error("Comic changed during deletion");
+        if (matches.length !== 1 || JSON.stringify(matches[0]) !== fingerprint) throw changedIndexError();
         return current.filter((c) => !c || c.id !== id);
       }, { requireValid: true });
     } catch (e) {
@@ -105,10 +171,183 @@ export async function deleteComicById(id, options = {}) {
         status: "partial", filesState, name, ioCode: e.code,
       });
     }
+    await removeLocalHistory(id);
+    bumpComicsMutation();
     return { status: "success", filesState, indexState: "removed", code: "DELETED", name, message: "已删除: " + name };
   } finally {
     lease.release();
   }
+}
+
+// Delete one or more downloaded chapters of a serial comic. Shared roots are
+// never touched; the cover/root stays until the last chapter is gone, at which
+// point the whole book is removed. `total_chapters` is the source's total and
+// is preserved; `chapters.length` is the downloaded count.
+export async function deleteChaptersById(id, chapterNums, options = {}) {
+  if (!validComicId(id)) return failure("INVALID_TARGET", "漫画 ID 无效");
+  if (!Array.isArray(chapterNums)) return failure("INVALID_TARGET", "章节号无效");
+  const wanted = new Set();
+  for (const value of chapterNums) {
+    const num = typeof value === "string" ? parseInt(value, 10) : value;
+    if (!Number.isSafeInteger(num) || num < 0) return failure("INVALID_TARGET", "章节号无效");
+    wanted.add(num);
+  }
+  if (wanted.size === 0) return failure("INVALID_TARGET", "章节号无效");
+  const lease = acquireComicMutation(id);
+  if (!lease) return failure("TARGET_BUSY", "该漫画正在下载、导入或删除，请稍后重试");
+  try {
+    let list;
+    try { list = await readComics(true); }
+    catch (e) { return failure("INDEX_READ_FAILED", "读取漫画索引失败", { ioCode: e.code }); }
+    if (!Array.isArray(list)) return failure("INDEX_INVALID", "漫画索引格式无效");
+    const targets = list.filter((c) => c && c.id === id);
+    if (targets.length !== 1) return failure(targets.length ? "TARGET_AMBIGUOUS" : "TARGET_NOT_FOUND", "未找到唯一漫画条目，请重新读取");
+    const target = targets[0];
+    const name = target.name || id;
+    const fingerprint = JSON.stringify(target);
+    const chapters = Array.isArray(target.chapters) ? target.chapters : [];
+    const found = chapters.filter((chapter) => chapter && wanted.has(chapter.num));
+    if (found.length === 0) return failure("TARGET_NOT_FOUND", "未找到要删除的章节，请重新读取");
+    const remaining = chapters.filter((chapter) => !(chapter && wanted.has(chapter.num)));
+
+    // A non-serial book has no chapter dimension, and deleting the last
+    // remaining chapter must also remove the cover and book record.
+    if (!target.is_serial || remaining.length === 0) {
+      let filesState;
+      try { filesState = await removeComicRoots(list, target, options); }
+      catch (e) {
+        return failure("FILES_DELETE_FAILED", "删除失败，请重试", {
+          status: e.partial ? "partial" : "failed", name, ioCode: e.code,
+        });
+      }
+      try {
+        await updateJsonFile(COMICS_URI, [], (current) => {
+          if (!Array.isArray(current)) throw new Error("Invalid comic index");
+          const matches = current.filter((c) => c && c.id === id);
+          if (matches.length !== 1 || JSON.stringify(matches[0]) !== fingerprint) throw changedIndexError();
+          return current.filter((c) => !c || c.id !== id);
+        }, { requireValid: true });
+      } catch (e) {
+        return failure("INDEX_WRITE_FAILED", "文件已删除，但索引更新失败", {
+          status: "partial", filesState, name, ioCode: e.code,
+        });
+      }
+      await removeLocalHistory(id);
+      bumpComicsMutation();
+      return {
+        status: "success", filesState, indexState: "removed", code: "DELETED", name,
+        deleted: found.map((chapter) => chapter.num), remaining: 0, bookRemoved: true,
+        message: "已删除: " + name,
+      };
+    }
+
+    // Shared roots may also host other books; only an identical chapter
+    // directory is unsafe. Root pruning below still skips any shared root.
+    const shared = sharedStorageIds(list, id);
+    const otherChapterUris = new Set();
+    list.filter((comic) => comic && comic.id !== id).forEach((comic) => {
+      (comic.chapters || []).forEach((chapter) => {
+        try { otherChapterUris.add(comicChapterUri(comic, chapter)); } catch (e) {}
+      });
+    });
+    const rootsToPrune = new Set();
+    for (const chapter of found) {
+      let root;
+      let uri;
+      try {
+        root = comicStorageId(target, chapter);
+        uri = comicChapterUri(target, chapter);
+      } catch (e) {
+        return failure("INVALID_TARGET", "章节存储引用无效");
+      }
+      if (otherChapterUris.has(uri)) return failure("SHARED_STORAGE", "该章节目录与其他漫画共用，无法单独删除");
+      rootsToPrune.add(root);
+    }
+
+    const failed = [];
+    const confirmed = [];
+    for (const chapter of found) {
+      try {
+        await removeDirectory(comicChapterUri(target, chapter) + "/", options.fallback);
+        confirmed.push(chapter);
+      } catch (e) {
+        failed.push({ num: chapter.num, code: e.code || "FILES_DELETE_FAILED" });
+      }
+    }
+    if (confirmed.length === 0) {
+      return failure("FILES_DELETE_FAILED", "删除失败，请重试", {
+        name, ioCode: failed[0] && failed[0].code,
+      });
+    }
+
+    const confirmedNums = new Set(confirmed.map((chapter) => chapter.num));
+    const nextChapters = chapters.filter((chapter) => !(chapter && confirmedNums.has(chapter.num)));
+
+    // Imported versions may live in per-chapter roots. Prune roots that no
+    // longer hold anything, but keep the primary root for the cover.
+    let primaryRoot = target.id;
+    try { primaryRoot = comicStorageId(target); } catch (e) {}
+    const remainingRoots = new Set([primaryRoot]);
+    nextChapters.forEach((chapter) => {
+      try { remainingRoots.add(comicStorageId(target, chapter)); } catch (e) {}
+    });
+    for (const root of rootsToPrune) {
+      if (root === primaryRoot || remainingRoots.has(root) || shared.has(root)) continue;
+      await removeDirectory("internal://files/" + root + "/", options.fallback).catch(() => {});
+    }
+
+    // Physical size is authoritative; drop stale metadata and let the shelf
+    // rescan if the scan itself fails.
+    let scannedSize;
+    try {
+      scannedSize = (await scanComicStorage({ ...target, chapters: nextChapters })).size;
+    } catch (e) {
+      scannedSize = undefined;
+    }
+
+    try {
+      await updateJsonFile(COMICS_URI, [], (current) => {
+        if (!Array.isArray(current)) throw new Error("Invalid comic index");
+        const matches = current.filter((c) => c && c.id === id);
+        if (matches.length !== 1 || JSON.stringify(matches[0]) !== fingerprint) throw changedIndexError();
+        return current.map((comic) => {
+          if (!comic || comic.id !== id) return comic;
+          const next = { ...comic, chapters: nextChapters };
+          next.page_count = nextChapters.reduce((sum, chapter) =>
+            sum + (Number(chapter.page_count) || Number(chapter.downloaded) || 0), 0);
+          if (typeof scannedSize === "number") next.size = scannedSize;
+          else delete next.size;
+          return next;
+        });
+      }, { requireValid: true });
+    } catch (e) {
+      return failure("INDEX_WRITE_FAILED", "章节已删除，但索引更新失败", {
+        status: "partial", filesState: failed.length ? "partial" : "removed", name,
+        deleted: Array.from(confirmedNums), ioCode: e.code,
+      });
+    }
+
+    await cleanChapterHistory(id, confirmedNums);
+    bumpComicsMutation();
+    if (failed.length) {
+      return {
+        status: "partial", filesState: "partial", indexState: "updated", code: "CHAPTER_PARTIAL", name,
+        deleted: Array.from(confirmedNums), failed: failed.map((item) => item.num),
+        remaining: nextChapters.length, message: "部分章节删除失败，请重试",
+      };
+    }
+    return {
+      status: "success", filesState: "removed", indexState: "updated", code: "CHAPTER_DELETED", name,
+      deleted: Array.from(confirmedNums), remaining: nextChapters.length,
+      message: "已删除 " + confirmedNums.size + " 章",
+    };
+  } finally {
+    lease.release();
+  }
+}
+
+export function deleteChapterById(id, chapterNum, options = {}) {
+  return deleteChaptersById(id, [chapterNum], options);
 }
 
 export async function deleteSourceByKey(key) {

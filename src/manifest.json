@@ -65,6 +65,9 @@
       "pages/download": {
         "component": "download"
       },
+      "pages/chapters": {
+        "component": "chapters"
+      },
       "pages/search": {
         "component": "search"
       },

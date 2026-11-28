@@ -49,7 +49,7 @@ function harness() {
   const strip = (code) => code.replace(/^import[\s\S]*?;\r?\n/gm, "").replace(/^export /gm, "");
   vm.runInContext(strip(source("storage.js")), context);
   vm.runInContext(source("api.js").match(/export function ensureUsingSourceValid\(\) \{[\s\S]*?\n\}/)[0].replace("export ", ""), context);
-  vm.runInContext(strip(source("dataDelete.js")) + "\nglobalThis.hooks = { deviceDeletes, createDeleteController, deleteComicById, acquireComicMutation, updateComicMeta };", context);
+  vm.runInContext(strip(source("dataDelete.js")) + "\nglobalThis.hooks = { deviceDeletes, createDeleteController, deleteComicById, deleteChaptersById, deleteChapterById, acquireComicMutation, updateComicMeta, comicChapterUri };", context);
   h.hooks = context.hooks;
   h.global = global;
   h.book = (id, name = "Same") => {
@@ -251,4 +251,163 @@ test("unexpected executor exception preserves unknown outcome instead of asserti
   controller.handle(h.request(), (r) => results.push(r)); await tick();
   assert.equal(results[0].status, "unknown");
   assert.equal(results[0].indexState, "unknown");
+});
+
+function seedSerial(h, comic) {
+  h.files.set("internal://files/comics.json", JSON.stringify([comic]));
+  (comic.chapters || []).forEach((chapter) => {
+    const root = chapter.storageId || comic.storageId || comic.id;
+    h.dirs.add("internal://files/" + root);
+    const dir = "internal://files/" + root + "/" + chapter.num + "　" + chapter.name;
+    h.dirs.add(dir);
+    h.files.set(dir + "/1", "page");
+  });
+}
+
+test("chapter delete removes only the target directory, keeps cover/root and total_chapters, cleans local history", async () => {
+  const h = harness();
+  seedSerial(h, {
+    id: "c1", name: "Serial", is_serial: true, total_chapters: 3, page_count: 60, size: 999,
+    chapters: [
+      { num: 1, name: "A", page_count: 20, downloaded: 20 },
+      { num: 2, name: "B", page_count: 20, downloaded: 19 },
+      { num: 3, name: "C", page_count: 20, downloaded: 20 },
+    ],
+  });
+  h.files.set("internal://files/c1/cover", "cover");
+  h.files.set("internal://files/history.json", JSON.stringify([
+    { id: "local_c1", originalId: "c1", chapter: 2, chapterNum: 2, page: 5 },
+    { id: "online_source_x", originalId: "x", chapter: 2, page: 1 },
+  ]));
+
+  const result = await h.hooks.deleteChaptersById("c1", [2]);
+  assert.equal(result.status, "success");
+  assert.deepEqual(Array.from(result.deleted), [2]);
+  assert.equal(result.remaining, 2);
+  const book = h.books()[0];
+  assert.equal(book.total_chapters, 3, "total_chapters is the source total, not the downloaded count");
+  assert.deepEqual(book.chapters.map((c) => c.num), [1, 3]);
+  assert.equal(book.page_count, 40);
+  assert.equal(typeof book.size, "number");
+  assert.ok(h.files.has("internal://files/c1/cover"));
+  assert.ok(h.files.has("internal://files/c1/1　A/1"));
+  assert.ok(!h.files.has("internal://files/c1/2　B/1"));
+  assert.ok(h.files.has("internal://files/c1/3　C/1"));
+  assert.deepEqual(JSON.parse(h.files.get("internal://files/history.json")).map((item) => item.id), ["online_source_x"]);
+  assert.ok(h.global.__comicsMutationSeq > 0);
+});
+
+test("deleting the last downloaded chapter removes the book, cover and root", async () => {
+  const h = harness();
+  seedSerial(h, {
+    id: "c1", name: "Serial", is_serial: true, total_chapters: 9, page_count: 2,
+    chapters: [{ num: 5, name: "E", page_count: 2, downloaded: 2 }],
+  });
+  h.files.set("internal://files/c1/cover", "cover");
+  h.files.set("internal://files/history.json", JSON.stringify([
+    { id: "local_c1", originalId: "c1", chapter: 5, chapterNum: 5, page: 1 },
+  ]));
+
+  const result = await h.hooks.deleteChaptersById("c1", [5]);
+  assert.equal(result.status, "success");
+  assert.equal(result.bookRemoved, true);
+  assert.equal(result.remaining, 0);
+  assert.deepEqual(h.books(), []);
+  assert.ok(!h.dirs.has("internal://files/c1"));
+  assert.ok(!h.files.has("internal://files/c1/cover"));
+  assert.deepEqual(JSON.parse(h.files.get("internal://files/history.json")), []);
+});
+
+test("multi-root chapter deletion prunes empty version roots but keeps primary cover and shared roots", async () => {
+  const h = harness();
+  const comic = {
+    id: "c1", storageId: "rootA", name: "Multi", is_serial: true, total_chapters: 3,
+    chapters: [
+      { num: 1, name: "A", page_count: 2, downloaded: 2, storageId: "stage1" },
+      { num: 2, name: "B", page_count: 2, downloaded: 2, storageId: "stage2" },
+      { num: 3, name: "C", page_count: 2, downloaded: 2, storageId: "rootA" },
+    ],
+  };
+  seedSerial(h, comic);
+  h.files.set("internal://files/comics.json", JSON.stringify([comic, { id: "c2", name: "Other", storageId: "stage2" }]));
+  h.files.set("internal://files/rootA/cover", "cover");
+
+  const first = await h.hooks.deleteChaptersById("c1", [1]);
+  assert.equal(first.status, "success");
+  assert.ok(!h.dirs.has("internal://files/stage1"), "per-chapter root no longer referenced is pruned");
+  assert.ok(h.files.has("internal://files/rootA/cover"), "primary root keeps the cover");
+  assert.ok(h.dirs.has("internal://files/stage2"), "root still referenced by another book is untouched");
+
+  const shared = await h.hooks.deleteChaptersById("c1", [2]);
+  assert.equal(shared.status, "success");
+  assert.ok(!h.files.has("internal://files/stage2/2　B/1"));
+  assert.ok(h.dirs.has("internal://files/stage2"), "shared root itself is never pruned");
+  assert.deepEqual(h.books()[0].chapters.map((c) => c.num), [3]);
+
+  const last = await h.hooks.deleteChaptersById("c1", [3]);
+  assert.equal(last.status, "success");
+  assert.equal(last.bookRemoved, true);
+  assert.ok(!h.dirs.has("internal://files/rootA"));
+  assert.ok(h.dirs.has("internal://files/stage2"), "other book's root survives whole-book cleanup");
+});
+
+test("a chapter directory used by another comic is rejected before any file removal", async () => {
+  const h = harness();
+  const comic = {
+    id: "c1", name: "Shared", is_serial: true, total_chapters: 2,
+    chapters: [
+      { num: 1, name: "A", page_count: 1, downloaded: 1 },
+      { num: 2, name: "B", page_count: 1, downloaded: 1 },
+    ],
+  };
+  seedSerial(h, comic);
+  h.files.set("internal://files/comics.json", JSON.stringify([comic, {
+    id: "c2", name: "Other", is_serial: true, total_chapters: 1, storageId: "c1",
+    chapters: [{ num: 1, name: "A", page_count: 1, downloaded: 1 }],
+  }]));
+  const result = await h.hooks.deleteChaptersById("c1", [1]);
+  assert.equal(result.status, "failed");
+  assert.equal(result.code, "SHARED_STORAGE");
+  assert.ok(h.files.has("internal://files/c1/1　A/1"));
+  assert.deepEqual(h.books()[0].chapters.map((c) => c.num), [1, 2]);
+});
+
+test("chapter index write failure is partial and a retry finalizes without touching other chapters", async () => {
+  const h = harness();
+  seedSerial(h, {
+    id: "c1", name: "Serial", is_serial: true, total_chapters: 2,
+    chapters: [
+      { num: 1, name: "A", page_count: 1, downloaded: 1 },
+      { num: 2, name: "B", page_count: 1, downloaded: 1 },
+    ],
+  });
+  h.fault = (method) => method === "writeText" ? 300 : null;
+  const failed = await h.hooks.deleteChaptersById("c1", [1]);
+  assert.equal(failed.status, "partial");
+  assert.equal(failed.filesState, "removed");
+  assert.deepEqual(h.books()[0].chapters.map((c) => c.num), [1, 2]);
+  assert.ok(!h.files.has("internal://files/c1/1　A/1"));
+
+  h.fault = null;
+  const retried = await h.hooks.deleteChaptersById("c1", [1]);
+  assert.equal(retried.status, "success");
+  assert.deepEqual(h.books()[0].chapters.map((c) => c.num), [2]);
+  assert.ok(h.files.has("internal://files/c1/2　B/1"));
+});
+
+test("non-serial chapter deletion is equivalent to deleting the whole book", async () => {
+  const h = harness();
+  h.files.set("internal://files/comics.json", JSON.stringify([{
+    id: "one", name: "Single", is_serial: false, page_count: 2,
+    chapters: [{ num: 0, name: "", page_count: 2, downloaded: 2 }],
+  }]));
+  h.dirs.add("internal://files/one");
+  h.files.set("internal://files/one/1", "page");
+  h.files.set("internal://files/one/2", "page");
+
+  const result = await h.hooks.deleteChaptersById("one", [0]);
+  assert.equal(result.status, "success");
+  assert.equal(result.bookRemoved, true);
+  assert.deepEqual(h.books(), []);
+  assert.ok(!h.dirs.has("internal://files/one"));
 });

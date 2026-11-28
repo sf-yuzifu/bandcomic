@@ -145,6 +145,14 @@ function harness({ cancellable = false, bin = false } = {}) {
     "\nglobal.$img = { addUrlParam, addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl, supportsLvglSource };", imageContext);
   vm.runInContext(imageFileSource.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "") +
     "\nglobal.$imageFile = { isValidImageFile, deleteImageTemp, imageKind };", imageContext);
+  appGlobal.$route = {
+    parseParam: (value) => {
+      if (typeof value !== "string" || !value) return value;
+      const first = value.charAt(0);
+      if (first !== "{" && first !== "[") return value;
+      try { return JSON.parse(value); } catch (e) { return value; }
+    },
+  };
   const context = vm.createContext({
     global: appGlobal, console: quiet, file, Promise,
     router: { replace: (route) => routes.push(route), back: () => routes.push({ back: true }) },
@@ -253,8 +261,7 @@ test("HTTP task uses download page and preserves sparse chapter metadata before 
     },
     finishDownload: (_ctx, success) => results.push(success),
   };
-  const page = await h.mount({ gatewayTaskId: "test" });
-  assert.equal(page.showChapterSelect, false);
+  await h.mount({ gatewayTaskId: "test" });
   assert.equal(h.requests[0].url, "http://host:1234/chapters/book_test/5");
   h.list(h.requests[0], "chapter", 1, "第五/章");
   await tick();
@@ -670,6 +677,22 @@ test("same instance reinitialization rejects the previous task by state identity
   assert.equal(page.page_count, 1);
   assert.equal(page.chapterName, "B");
   assert.equal(page._downloadState.imageCache[0], "https://images.test/B/1");
+});
+
+test("download: chapter selection handed over by pages/chapters starts only the chosen chapters", async () => {
+  const h = harness();
+  const page = await h.mount({ total_chapters: 3, selectedChapters: "[2]" });
+  await tick();
+  assert.equal(page._downloadState.batchActive, true);
+  assert.equal(h.requests.length, 1);
+  assert.equal(new URL(h.requests[0].url).pathname, "/photo/A/2");
+  h.list(h.requests[0], "C2", 1);
+  await tick();
+  h.image(h.requests[1], "PAGE_2");
+  await tick();
+  await h.advance(1500);
+  assert.deepEqual(h.books()[0].chapters.map((chapter) => chapter.num), [2]);
+  assert.equal(h.routes[0].uri, "/pages/offline");
 });
 
 test("serial bin download remains ordered, skips existing pages and downloads cover only once", async () => {

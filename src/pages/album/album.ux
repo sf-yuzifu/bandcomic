@@ -215,11 +215,28 @@ export default {
 
   download() {
     if (this._sourceError) return;
+    const sourceToken = saveSourceContext(this._sourceContext);
+    if (this.total_chapters > 1) {
+      // 连载先到章节选择页，选定后再进入下载执行页（复用离线章节管理 UI）
+      router.push({
+        uri: "/pages/chapters",
+        params: {
+          mode: "download",
+          id: this.item_id,
+          sourceToken: sourceToken,
+          page_count: this.page_count,
+          name: this.name,
+          cover: this.cover,
+          total_chapters: this.total_chapters,
+        },
+      });
+      return;
+    }
     router.push({
       uri: "/pages/download",
       params: {
         id: this.item_id,
-        sourceToken: saveSourceContext(this._sourceContext),
+        sourceToken: sourceToken,
         page_count: this.page_count,
         chapter: this.total_chapters || 1,
         name: this.name,
