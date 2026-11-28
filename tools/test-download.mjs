@@ -1687,6 +1687,11 @@ test("api: cross-source health check and history cover proxy use correct source 
     "auth_cookie_A=secretA",
     "未显式指定 sourceKey 时兜底使用 using"
   );
+  assert.equal(
+    buildHeaders({}, "sourceA")["Accept-Encoding"],
+    "identity",
+    "API 请求要求明文响应，避免 Vercel 压缩 JSON 导致解析失败"
+  );
 
   // 2. 测试 checkSourceHealth(sourceKey)
   fetchCalls.length = 0;
@@ -1699,6 +1704,11 @@ test("api: cross-source health check and history cover proxy use correct source 
     healthCall.header.Cookie,
     undefined,
     "配置健康检测使用匿名请求，不携带任何源 Cookie"
+  );
+  assert.equal(
+    healthCall.header["Accept-Encoding"],
+    "identity",
+    "匿名配置检测也不接受压缩，避免 JSON 解析失败"
   );
 
   fetchCalls.length = 0;

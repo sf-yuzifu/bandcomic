@@ -335,6 +335,10 @@ export function buildHeaders(extra, sourceKey) {
     sourceKey !== undefined ? sourceKey : global.API_SETTING && global.API_SETTING.using;
   return {
     "User-Agent": global.userAgent(),
+    // Vela 原生 fetch/网桥不一定解码 gzip/br；Vercel 等源会把大于约 1KB 的 JSON
+    // 压成 Content-Encoding，导致 responseType:"json" 解析失败并误报格式错误。
+    // API/图片请求统一要求明文，避免源端自动压缩（图片本身通常已压缩）。
+    "Accept-Encoding": "identity",
     ...(global.cookie && targetKey && global.cookie[targetKey]
       ? { Cookie: global.cookie[targetKey] }
       : {}),
@@ -407,8 +411,9 @@ export function apiFetch(options) {
   }
   return fetch.fetch({
     ...options,
-    header: options.anonymous ? { "User-Agent": global.userAgent(), ...(options.header || {}) } :
-      options.sourceContext ? { ...options.sourceContext.header, ...(options.header || {}) } : buildHeaders(options.header, options.sourceKey),
+    header: options.anonymous ? { "User-Agent": global.userAgent(), "Accept-Encoding": "identity", ...(options.header || {}) } :
+      options.sourceContext ? { "Accept-Encoding": "identity", ...options.sourceContext.header, ...(options.header || {}) } :
+        buildHeaders(options.header, options.sourceKey),
     success: (response) => {
       if (!isHttpSuccess(response)) {
         if (options.responseType === "file") deleteImageTemp(response.data);
