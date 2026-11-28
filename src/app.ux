@@ -164,7 +164,6 @@ device.getInfo({
     finishDeviceInfo();
   },
   fail: finishDeviceInfo,
-  complete: finishDeviceInfo,
 });
 
 global.userAgent = function () {
