@@ -102,7 +102,8 @@
     "brightness": "亮度调节",
     "brightnessAuto": "自动亮度中，拖动将临时切换为手动",
     "chapter": "章节",
-    "tapRetry": "点击屏幕重试"
+    "tapRetry": "点击屏幕重试",
+    "localImageInvalid": "本页图片格式与当前手表不兼容，可能由旧版本下载，请在下载页重新下载本章。"
   },
   "offline": {
     "offline": "本地漫画",

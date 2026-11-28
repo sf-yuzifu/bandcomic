@@ -51,6 +51,7 @@
               if (images != '') {
                 loading = '';
                 images = '';
+                errorMessage = $t('photo.localImageInvalid');
                 showit = true;
               }
             }
@@ -993,7 +994,7 @@ export default {
             this.resolveLocalImage(fallbackBaseUri, request, null);
             return;
           }
-          this.enterErrorState();
+          this.enterErrorState(this.$t("photo.localImageInvalid"));
         },
       });
     };

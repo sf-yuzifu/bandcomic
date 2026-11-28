@@ -181,6 +181,7 @@ test("photo: missing pages within the chapter remain retryable errors, including
       assert.equal(h.page.page_count, 3);
       assert.equal(h.page.images, "");
       assert.equal(h.page.loading, "", "a missing declared page is not a completed chapter");
+      assert.equal(h.page.errorMessage, "photo.localImageInvalid", "the empty error state must explain incompatible or missing local pages");
       h.page.onStateClick();
       assert.equal(h.page.page, missingPage);
       assert.equal(h.page.loading, "");

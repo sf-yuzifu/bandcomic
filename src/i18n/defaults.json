@@ -102,7 +102,8 @@
     "brightness": "Brightness",
     "brightnessAuto": "Auto brightness on; dragging will temporarily switch to manual",
     "chapter": "Ch",
-    "tapRetry": "Tap screen to retry"
+    "tapRetry": "Tap screen to retry",
+    "localImageInvalid": "This image format is incompatible with this watch (possibly downloaded by an older version). Re-download this chapter from the download page."
   },
   "offline": {
     "offline": "Local",
