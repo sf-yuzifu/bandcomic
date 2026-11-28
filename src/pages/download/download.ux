@@ -118,9 +118,10 @@
 import router from "@system.router";
 import file from "@system.file";
 import prompt from "@system.prompt";
+import device from "@system.device";
 
 // 共享模块统一挂 global（见 app.ux），页面不再 import 防 bundle 重复打包
-const { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl } = global.$img;
+const { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl, supportsLvglSource } = global.$img;
 const { updateComicMeta, isAlreadyExistsError } = global.$storage;
 const { apiFetch, buildPhotoUrl, FETCH_ERROR, getHttpStatus, isHttpSuccess, getSourceContext, formatApiError } = global.$api;
 const { isValidImageFile, deleteImageTemp } = global.$imageFile;
@@ -162,6 +163,29 @@ function parseChapterSelection(value) {
   });
   return Array.from(new Set(nums)).sort((a, b) => a - b);
 }
+
+function formatStorageSize(size) {
+  if (!(size > 0)) return "0B";
+  if (size < 1024) return Math.round(size) + "B";
+  if (size < 1024 * 1024) return (size / 1024).toFixed(1) + "KB";
+  if (size < 1024 * 1024 * 1024) return (size / (1024 * 1024)).toFixed(1) + "MB";
+  return (size / (1024 * 1024 * 1024)).toFixed(2) + "GB";
+}
+
+// 保守估算：漫画页高度按宽度的 1.5 倍；预解码走 I8/RLE，否则按 PNG/JPEG 经验值。
+// 宁可略高估，避免下载到一半把设备存储写满。
+function estimatePageBytes(settings, source) {
+  const width = Math.max(1, Math.min(2047, parseInt(settings.imageSize, 10) || 480));
+  const height = Math.round(width * 1.5);
+  const raw = 1024 + width * height;
+  if (shouldUseLvgl(!!settings.imagePreTranscode) && supportsLvglSource(source)) {
+    return Math.round(raw * 0.4);
+  }
+  if (settings.imageUsePng) return Math.round(width * height * 0.8);
+  return Math.round(width * height * 0.25);
+}
+
+const SPACE_COVER_OVERHEAD = 96 * 1024;
 
 export default {
   private: {
@@ -380,6 +404,19 @@ export default {
     this.queuePosition = "";
     state.currentChapterIndex = 0;
     try {
+      const free = await this.availableBytes();
+      if (!this.isDownloadActive(state)) return;
+      if (free !== null) {
+        const need = this.estimateBatchBytes(state);
+        if (need > free) {
+          this.downloadError = this.$t("download.spaceInsufficient", {
+            need: formatStorageSize(need),
+            free: formatStorageSize(free),
+          });
+          if (state.gateway) global.$gateway.finishDownload(state.gateway, false, this.downloadError);
+          return;
+        }
+      }
       await this.downloadNextChapter(state);
     } catch (e) {
       if (this.isDownloadActive(state)) throw e;
@@ -418,6 +455,32 @@ export default {
         this.showSummaryView(state);
       }
       return;
+    }
+
+    // 每章开始前再核对一次空间：前面章节可能已把剩余空间吃掉。
+    // 不把空间不足记成失败章节，停在已完成位置并保留索引，用户清理后可继续。
+    if (state.currentChapterIndex > 0) {
+      const chapterNum = this.selectedChapters[state.currentChapterIndex];
+      let pages = Number(this.page_count) || 1;
+      if (state.gateway) {
+        const taskChapter = state.gateway.task.chapters.find((chapter) => chapter.chapterNum === chapterNum);
+        if (taskChapter) pages = taskChapter.pageCount;
+      }
+      const enough = await this.hasSpaceForPages(state, pages);
+      if (!this.isDownloadActive(state)) return;
+      if (!enough) {
+        await this.syncComicStorageMeta(state);
+        if (!this.isDownloadActive(state)) return;
+        state.imageCache = [];
+        if (typeof global !== "undefined" && global.runGC) global.runGC();
+        const completed = Math.max(0, state.currentChapterIndex - state.failedChapters.length);
+        this.downloadError = this.$t("download.spaceStopped", {
+          success: completed,
+          total: this.selectedChapters.length,
+        });
+        if (state.gateway) global.$gateway.finishDownload(state.gateway, false, this.downloadError);
+        return;
+      }
     }
 
     this.chapter = this.selectedChapters[state.currentChapterIndex];
@@ -465,6 +528,41 @@ export default {
         chapters: state.failedChapters.join("、"),
       });
     }
+  },
+
+  // 可用空间取「系统可用 - 设备预留」，与离线页统计口径一致。
+  async availableBytes() {
+    const results = await Promise.all([
+      new Promise((resolve) => {
+        device.getTotalStorage({ success: resolve, fail: () => resolve(null) });
+      }),
+      new Promise((resolve) => {
+        device.getAvailableStorage({ success: resolve, fail: () => resolve(null) });
+      }),
+    ]);
+    if (!results[0] || !results[1]) return null;
+    const total = Number(results[0].totalStorage) || 0;
+    const available = Number(results[1].availableStorage) || 0;
+    const reserved = total > 0 && typeof global.getReservedSpace === "function"
+      ? global.getReservedSpace(total) : 0;
+    return Math.max(0, available - reserved);
+  },
+
+  estimateBatchBytes(state) {
+    const settings = state.imageSettings || {};
+    let pages;
+    if (state.gateway) {
+      pages = state.gateway.task.chapters.reduce((sum, chapter) => sum + (Number(chapter.pageCount) || 0), 0);
+    } else {
+      pages = (Number(this.page_count) || 1) * this.selectedChapters.length;
+    }
+    return estimatePageBytes(settings, state.source) * Math.max(1, pages) + SPACE_COVER_OVERHEAD;
+  },
+
+  async hasSpaceForPages(state, pages) {
+    const free = await this.availableBytes();
+    if (free === null) return true; // 存储接口不可用时不阻塞下载
+    return estimatePageBytes(state.imageSettings || {}, state.source) * Math.max(1, pages) <= free;
   },
 
   async startDownloadProcess(state = this._downloadState) {

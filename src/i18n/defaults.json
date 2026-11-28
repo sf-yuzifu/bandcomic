@@ -163,7 +163,9 @@
     "chapterFailed": "Chapter {chapter} failed: {reason}, continuing",
     "summaryWithFailed": "Downloaded {success}/{total} chapters, failed: {chapters}",
     "retryFailedPages": "Retrying {count} failed images",
-    "allFailed": "All downloads failed"
+    "allFailed": "All downloads failed",
+    "spaceInsufficient": "Not enough storage: about {need} needed, {free} free. Go back to select fewer chapters or free up space.",
+    "spaceStopped": "Storage is full. Downloaded {success}/{total} chapters; free up space to continue the rest."
   },
   "chapters": {
     "title": "Chapters",

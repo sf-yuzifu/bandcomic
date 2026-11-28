@@ -163,7 +163,9 @@
     "chapterFailed": "第 {chapter} 章下载失败：{reason}，继续下一章",
     "summaryWithFailed": "下载完成 {success}/{total} 章，失败章节：{chapters}",
     "retryFailedPages": "正在重新下载 {count} 张失败的图片",
-    "allFailed": "全部下载失败"
+    "allFailed": "全部下载失败",
+    "spaceInsufficient": "存储空间不足：预计需要 {need}，当前可用 {free}，请返回减少章节或清理空间。",
+    "spaceStopped": "存储空间不足，已下载 {success}/{total} 章；清理空间后可继续下载剩余章节。"
   },
   "chapters": {
     "title": "章节管理",

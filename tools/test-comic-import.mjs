@@ -108,7 +108,7 @@ function harness() {
   vm.runInContext(`global.$storage = { updateComicMeta, readComics, isAlreadyExistsError, sanitizeFolderName, acquireComicMutation,
     comicCoverUri, scanComicStorage, comicContentIdentity, readHistory, updateJsonFile, HISTORY_URI };
     global.$api = { buildPhotoUrl, getHttpStatus, isHttpSuccess, FETCH_ERROR, getCurrentSource };
-    global.$img = { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl };
+    global.$img = { addImageParams, addCoverParams, appendCoverSuffix, appendLvglSuffix, shouldUseLvgl, supportsLvglSource };
     global.$imageFile = { isValidImageFile, deleteImageTemp, imageKind };
     global.$gateway = { getDownloadContext, requestDownload, pageSaved, commitDownload, finishDownload };
     global.$comicImport = { beginComicImport, commitComicImport, abortComicImport };`, context);
@@ -128,6 +128,10 @@ function harness() {
   h.message = (data) => h.bridge.handleMessage({ data: JSON.stringify(data) });
   h.mount = async () => {
     const pageContext = vm.createContext({ global, file, console: quiet, Promise,
+      device: {
+        getTotalStorage: (options) => options.success({ totalStorage: 64 * 1024 * 1024 * 1024 }),
+        getAvailableStorage: (options) => options.success({ availableStorage: 60 * 1024 * 1024 * 1024 }),
+      },
       router: { replace() {} }, prompt: { showToast() {} }, setTimeout: (fn) => setTimeout(fn, 0), clearTimeout });
     vm.runInContext(read("pages/download/download.ux").match(/<script>([\s\S]*?)<\/script>/)[1]
       .replace(/^import .*;\r?\n/gm, "").replace("export default ", "globalThis.definition = "), pageContext);

@@ -111,6 +111,7 @@ function harness({ cancellable = false, bin = false } = {}) {
     },
   };
   const quiet = { debug: noop, info: noop, error: noop };
+  const storage = { total: 64 * 1024 * 1024 * 1024, available: 60 * 1024 * 1024 * 1024 };
   const storageContext = vm.createContext({ file, console: quiet, Promise });
   vm.runInContext(storageSource.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, "") +
     "\nglobalThis.storage = { updateComicMeta, isAlreadyExistsError, readComics, sanitizeFolderName, acquireComicMutation };", storageContext);
@@ -155,6 +156,10 @@ function harness({ cancellable = false, bin = false } = {}) {
   };
   const context = vm.createContext({
     global: appGlobal, console: quiet, file, Promise,
+    device: {
+      getTotalStorage: (options) => options.success({ totalStorage: storage.total }),
+      getAvailableStorage: (options) => options.success({ availableStorage: storage.available }),
+    },
     router: { replace: (route) => routes.push(route), back: () => routes.push({ back: true }) },
     prompt: { showToast: (toast) => toasts.push(toast) },
     setTimeout(fn, delay) {
@@ -173,7 +178,7 @@ function harness({ cancellable = false, bin = false } = {}) {
     }, params);
   }
   const h = {
-    files, dirs, calls, pending, requests, routes, toasts, deleted, timers,
+    files, dirs, calls, pending, requests, routes, toasts, deleted, timers, storage,
     global: appGlobal, instance,
     async mount(params) {
       const page = instance(params);
@@ -693,6 +698,39 @@ test("download: chapter selection handed over by pages/chapters starts only the 
   await h.advance(1500);
   assert.deepEqual(h.books()[0].chapters.map((chapter) => chapter.num), [2]);
   assert.equal(h.routes[0].uri, "/pages/offline");
+});
+
+test("download: preflight rejects a batch that cannot fit in free storage", async () => {
+  const h = harness();
+  h.storage.available = 200 * 1024;
+  const page = await h.mount({ total_chapters: 2, page_count: 20, selectedChapters: "[1,2]" });
+  await tick();
+  assert.equal(h.requests.length, 0, "no chapter request may start before the space check");
+  assert.equal(page._downloadState.batchActive, false);
+  assert.match(page.downloadError, /download\.spaceInsufficient/);
+  assert.deepEqual(h.books(), []);
+});
+
+test("download: storage exhaustion between chapters stops the queue after completed chapters", async () => {
+  const h = harness();
+  // Preflight for two 2-page chapters fits; the second chapter is checked again later.
+  h.storage.available = 600 * 1024;
+  const page = await h.mount({ total_chapters: 2, page_count: 2, selectedChapters: "[1,2]" });
+  await tick();
+  assert.equal(new URL(h.requests[0].url).pathname, "/photo/A/1");
+  h.list(h.requests[0], "C1", 2);
+  await tick();
+  h.image(h.requests[1], "P1");
+  await tick();
+  h.image(h.requests[2], "P2");
+  await tick();
+  h.storage.available = 50 * 1024;
+  await h.advance(500);
+  await tick();
+  assert.equal(page._downloadState.currentChapterIndex, 1);
+  assert.equal(h.requests.filter((request) => request.url.includes("/photo/A/2")).length, 0);
+  assert.match(page.downloadError, /download\.spaceStopped/);
+  assert.deepEqual(h.books()[0].chapters.map((chapter) => chapter.num), [1]);
 });
 
 test("serial bin download remains ordered, skips existing pages and downloads cover only once", async () => {
