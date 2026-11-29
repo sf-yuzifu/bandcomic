@@ -19,6 +19,7 @@
 - **ID 识别机制 (`idType`)**：可选字段，支持 `numeric`（纯数字）、`uuid`、`gid_token`、`slug` 或 `string`。
   - 默认识别：MangaDex 匹配 UUID，E-Hentai 匹配 `gid_token`，拷贝漫画匹配 `slug`，其余默认采用数字 ID。
   - 非对应格式的输入会自动转为关键词搜索。
+- **LVGL 能力 (`lvgl`)**：可选布尔值。仅当为 `true`（本地导入源等价于 `type: "local"`）时，新版客户端才会追加 `ifLVGL=1&lvgl=<8|9>`；未声明则保持普通 JPEG/PNG。服务端必须按 `lvgl` 返回对应版本的 `.bin` 头；旧客户端只带 `ifLVGL` 时默认按 v8 处理。
 
 ---
 

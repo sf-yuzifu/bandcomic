@@ -42,6 +42,8 @@
 | `photoPath` | 是 | 漫画图片列表接口路径，必须包含 `<id>`，章节漫画还应包含 `<chapter>`。 |
 | `searchPath` | 是 | 搜索接口路径，必须包含 `<text>` 和 `<page>`。 |
 | `type` | 建议 | 漫画源类型标识，当前主要用于区分来源，可与 `sourceKey` 相同。 |
+| `idType` | 否 | 漫画 ID 格式：`numeric`、`uuid`、`gid_token`、`slug`、`string`。用于首页判断输入应直接打开详情还是进入搜索；不填时按 `type` / `sourceKey` 推断。 |
+| `lvgl` | 否 | 声明源支持 LVGL 预解码。仅 `true` 时新版客户端才会追加 `ifLVGL=1&lvgl=8/9`；不声明则始终请求普通 JPEG/PNG。 |
 
 ### 2.3 jmcomic API 示例
 
@@ -255,7 +257,7 @@ GET /photo/114514/chapter/1
 | `images` | 是 | array | 图片数组。 |
 | `images[].url` | 是 | string | 图片 URL。应用会在真正请求图片时自动追加图片参数。 |
 
-> 注意：`images[].url` 不需要提前拼好 `width`、`quality`、`ifPNG`、`ifLVGL`。腕上漫画会在请求图片文件时自动追加这些参数。
+> 注意：`images[].url` 不需要提前拼好 `width`、`quality`、`ifPNG`、`ifLVGL`、`lvgl`。腕上漫画会在请求图片文件时自动追加这些参数。
 
 ## 8. 图片 URL 参数规则
 
@@ -295,7 +297,7 @@ URL 末尾还会追加 fragment，用于客户端临时文件命名。普通 JPE
 示例：
 
 ```text
-https://your-api.example.com/image/proxy?url=xxx&width=600&quality=50&ifPNG=1&ifLVGL=1#1.bin
+https://your-api.example.com/image/proxy?url=xxx&width=600&quality=50&ifPNG=1&ifLVGL=1&lvgl=9#1.bin
 ```
 
 后端不会收到 fragment。它不属于漫画源路由，也不改变服务器实际返回的图片格式；最终离线文件名见第 16 节。
@@ -346,6 +348,9 @@ width = request.args.get("width") or request.args.get("w")
 | `quality` | number | 图片质量，范围建议 1-100。JPEG 可直接映射质量；PNG 可用于颜色量化。 |
 | `ifPNG` | truthy | 为 `1`、`true`、`True`、`yes`、`on` 时返回 PNG。 |
 | `ifLVGL` | truthy | 为 `1`、`true`、`True`、`yes`、`on` 时返回 LVGL 预解码二进制。 |
+| `lvgl` | number | LVGL 头版本：`8`（默认）或 `9`；仅 `ifLVGL` 为真时生效。 |
+
+> 新版客户端只对 `/config` 中声明 `lvgl: true` 的源追加 `ifLVGL` / `lvgl`；旧版客户端可能只带 `ifLVGL`，此时服务端应默认返回 v8（除非明确知道设备只支持 v9）。
 
 > 图片接口需要完整返回图片二进制数据（如 `Content-Type: image/jpeg`、`image/png`）。在不支持直接加载远程图片的设备上，腕上漫画会把图片 URL 作为普通文件整体下载到本地再显示，因此接口不应做分段或流式响应，且建议提供正确的 `Content-Length`。
 
