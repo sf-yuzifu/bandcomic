@@ -22,25 +22,27 @@
     </text>
 
     <div class="chapter-select" if="{{ !loading && chapterList.length != 0 }}">
-      <scroll
-        id="chapterScroll"
-        scroll-y="true"
-        class="chapter-list"
-        bounces="true"
-        onscrolltop="onScrollTop"
-        onscrollbottom="onScrollBottom"
-      >
-        <div
-          for="{{ chapter in chapterList.slice(displayStart, displayEnd) }}"
-          class="chapter-item {{ chapter.selected ? 'selected' : '' }} {{ chapter.dlState }}"
-          @click="toggleChapter(chapter.num)"
+      <div class="chapter-scroll">
+        <scroll
+          id="chapterScroll"
+          scroll-y="true"
+          class="chapter-list"
+          bounces="true"
+          onscrolltop="onScrollTop"
+          onscrollbottom="onScrollBottom"
         >
-          <text static class="chapter-text">{{ $t("photo.chapter") }}</text>
-          <text class="chapter-text">{{ chapter.num }}</text>
-          <text class="chapter-name" if="{{ chapter.name }}">{{ chapter.name }}</text>
-          <text class="chapter-meta" if="{{ chapter.meta }}">{{ chapter.meta }}</text>
-        </div>
-      </scroll>
+          <div
+            for="{{ chapter in chapterList.slice(displayStart, displayEnd) }}"
+            class="chapter-item {{ chapter.selected ? 'selected' : '' }} {{ chapter.dlState }}"
+            @click="toggleChapter(chapter.num)"
+          >
+            <text static class="chapter-text">{{ $t("photo.chapter") }}</text>
+            <text class="chapter-text">{{ chapter.num }}</text>
+            <text class="chapter-name" if="{{ chapter.name }}">{{ chapter.name }}</text>
+            <text class="chapter-meta" if="{{ chapter.meta }}">{{ chapter.meta }}</text>
+          </div>
+        </scroll>
+      </div>
       <text class="summary" if="{{ summary }}">{{ summary }}</text>
       <div class="select-buttons">
         <div class="button" @click="selectAll">
@@ -447,9 +449,18 @@ export default {
   padding: 20px;
 }
 
-.chapter-list {
+.chapter-scroll {
   width: 100%;
   flex: 1;
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: center;
+}
+
+.chapter-list {
+  width: 100%;
+  height: 100%;
   flex-wrap: wrap;
 }
 
